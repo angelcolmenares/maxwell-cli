@@ -50,6 +50,10 @@ internal sealed class StreamRenderer(string agentName)
     // The answer being rendered, while in answer mode with RenderMarkdown on.
     private MarkdownStreamWriter? _markdown;
 
+    // "building table… 3 rows" while the Markdown writer holds a table back.
+    private ActivityIndicator? _tableIndicator;
+    private int _tableRows;
+
     public void Handle(StreamEvent streamEvent)
     {
         switch (streamEvent)
@@ -110,6 +114,10 @@ internal sealed class StreamRenderer(string agentName)
                         Console.ResetColor();
                         _mode = Mode.Answer;
                         _markdown = RenderMarkdown ? CreateMarkdownWriter(label.Length) : null;
+                        if (_markdown is not null)
+                        {
+                            _markdown.TablePending = OnTablePending;
+                        }
                     }
 
                     if (_markdown is not null)
@@ -201,6 +209,24 @@ internal sealed class StreamRenderer(string agentName)
 
     private static string ElapsedSuffix(TimeSpan elapsed) =>
         elapsed.TotalSeconds >= 1 ? $"  {ActivityIndicator.FormatDuration(elapsed)}" : string.Empty;
+
+    // Called by the Markdown writer (already under the console lock) while it holds a table back.
+    private void OnTablePending(int rows)
+    {
+        if (rows == 0)
+        {
+            _tableIndicator?.Clear();
+            _tableIndicator = null;
+            return;
+        }
+
+        // Rows so far minus the header and |---| lines = data rows.
+        _tableRows = Math.Max(0, rows - 2);
+        _tableIndicator ??= ActivityIndicator.Start(
+            _consoleLock,
+            _ => _tableRows > 0 ? $"building table… {_tableRows} row{(_tableRows == 1 ? "" : "s")}" : "building table…",
+            indent: "  ");
+    }
 
     /// <summary>Prints a whole stored answer (resumed sessions) the same way a live one is drawn.</summary>
     public static void PrintAnswer(string agentName, string content, bool markdown)

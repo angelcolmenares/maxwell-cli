@@ -130,6 +130,22 @@ public sealed class MarkdownRenderingTests
     }
 
     [Fact]
+    public void A_held_back_table_is_reported_row_by_row_and_cleared_before_it_is_drawn()
+    {
+        var output = new StringWriter();
+        var writer = new MarkdownStreamWriter(output, () => 80, ansi: false);
+        var calls = new List<(int Rows, string OutputSoFar)>();
+        writer.TablePending = rows => calls.Add((rows, output.ToString()));
+
+        writer.Write("Intro\n| a | b |\n|---|---|\n| 1 | 2 |\nafter");
+        writer.Complete();
+
+        Assert.Equal(new[] { 1, 2, 3, 0 }, calls.Select(c => c.Rows).ToArray());
+        Assert.All(calls, call => Assert.Equal("Intro\n", call.OutputSoFar)); // nothing of the table written yet
+        Assert.StartsWith("Intro\n┌", output.ToString());
+    }
+
+    [Fact]
     public void Pipe_rows_without_a_separator_are_left_as_written()
     {
         Assert.Equal("| just | pipes |\n", Render("| just | pipes |"));

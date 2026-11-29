@@ -91,6 +91,14 @@ internal sealed class MarkdownStreamWriter
         _column = startColumn;
     }
 
+    /// <summary>
+    /// Tells the UI a table is being held back (tables are drawn only once complete): called with the
+    /// number of rows received so far each time one arrives, and with 0 right before the table is
+    /// drawn (with the cursor still where the table will go), so a "building table…" indicator can
+    /// be shown on that line and cleared in time.
+    /// </summary>
+    public Action<int>? TablePending { get; set; }
+
     /// <summary>True when the cursor is at the start of an empty line (nothing held back either).</summary>
     public bool AtLineStart => _column == 0 && _line.Length == 0 && _word.Length == 0 && _tableRows.Count == 0;
 
@@ -506,6 +514,7 @@ internal sealed class MarkdownStreamWriter
             case LineKind.TableRow:
                 BeginLine(kind);
                 _tableRows.Add(text);
+                TablePending?.Invoke(_tableRows.Count);
                 return;
 
             case LineKind.FenceOpen:
@@ -542,6 +551,7 @@ internal sealed class MarkdownStreamWriter
 
         var rows = _tableRows.ToList();
         _tableRows.Clear();
+        TablePending?.Invoke(0);
 
         var lines = MarkdownTable.Render(rows, _width());
         if (lines is null)
