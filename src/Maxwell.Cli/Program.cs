@@ -32,7 +32,7 @@ try
                 AgentName = options.AgentName,
             });
 
-            await ChatConsole.RunAsync(service, session);
+            await ChatConsole.RunAsync(service, session, paths.WorkingRoot);
             return 0;
     }
 }

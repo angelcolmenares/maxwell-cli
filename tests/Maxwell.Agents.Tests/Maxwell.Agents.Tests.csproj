@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Maxwell.Agents\Maxwell.Agents.csproj" />
+    <ProjectReference Include="..\..\src\Maxwell.Cli\Maxwell.Cli.csproj" />
   </ItemGroup>
 
   <ItemGroup>
