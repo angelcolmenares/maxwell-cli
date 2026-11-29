@@ -21,6 +21,7 @@ maxwell/
 - [On-disk layout](#on-disk-layout)
 - [Skills](#skills): [SkillSmith](#skillsmith), [AgentSmith](#agentsmith), [Built-in skills](#built-in-skills)
 - **[Browsing and searching the web](#browsing-and-searching-the-web)**: [Quick start](#quick-start), [`web-browser`](#the-web-browser-skill), [`web-search`](#the-web-search-skill), [Setting up SearXNG](#setting-up-searxng)
+- [What you see while an agent works](#what-you-see-while-an-agent-works)
 - [Attaching files with `@`](#attaching-files-with-)
 - [Tasks and `maxwell-cli work`](#tasks-and-maxwell-cli-work)
 - [Tool discovery](#tool-discovery) (how agents find tools; not web search)
@@ -400,6 +401,33 @@ service restrict automated queries: fine for light personal use, but worth knowi
   instructions, but it has no `bash`, so it can't copy skill folders: do that step by hand.)
 - **Only for one project.** Put the folder in the project's `.maxwell/skills/<AgentName>/`
   instead (both locations are checked).
+
+## What you see while an agent works
+
+Every tool the agent runs gets a line - a spinner with the elapsed time while it runs,
+replaced by the outcome when it finishes - and so does every `@file` being read or converted:
+
+```
+you> run the tests and summarize @docs/Q3-report.pdf
+  [attach] docs/Q3-report.pdf (PDF → markdown, 48,210 chars, 6.2s)
+Maxwell> Let me run them first.
+  ✓ bash  dotnet test Maxwell.sln -c Release  12.4s
+  ✗ read_file  src/missing.cs  0.0s - file not found
+Maxwell> All 181 tests pass. The report says...
+```
+
+Tools reached through `call_tool` show under their real name (`create_task`, not `call_tool`),
+and a call a hook blocked shows as `✗` with the hook's reason. Type `/verbose` in the chat to
+also print the first part of each tool's output. `maxwell-cli work` uses the same display;
+with output redirected (logs, CI) only the final lines are written, no spinner.
+Resuming a session replays its tool lines too: each assistant turn records its tool calls
+(name, summary, duration, outcome) in the session file.
+
+For code using `Maxwell.Agents` directly: `MaxwellSessionService.StreamAsync` yields
+`StreamEvent`s - `StreamChunk` (answer or reasoning text), `AttachmentsMissing`,
+`AttachmentLoading` / `AttachmentLoaded`, and `ToolCallStarted` / `ToolCallCompleted`, which
+are reported live from the tool wrapper while the tool runs. `IWorkObserver.OnEvent` receives
+the same events during `maxwell-cli work`.
 
 ## Attaching files with `@`
 

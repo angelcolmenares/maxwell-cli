@@ -54,6 +54,23 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         ".git", ".maxwell", "bin", "obj", "node_modules", ".vs", ".idea", "__pycache__", ".venv",
     };
 
+    /// <summary>What <see cref="LoadAsync"/> is about to do with a reference, for progress messages.</summary>
+    public static string DescribeActivity(AttachmentReference reference)
+    {
+        if (Directory.Exists(reference.FullPath))
+        {
+            return "listing";
+        }
+
+        var extension = Path.GetExtension(reference.FullPath);
+        if (ImageTypes.ContainsKey(extension))
+        {
+            return "reading image";
+        }
+
+        return ConvertibleTypes.ContainsKey(extension) ? "converting with markitdown" : "reading";
+    }
+
     public async Task<LoadedAttachment> LoadAsync(AttachmentReference reference, CancellationToken cancellationToken = default)
     {
         try

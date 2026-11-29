@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading.Channels;
 using Maxwell.Agents.Attachments;
 using Maxwell.Agents.Hooks;
 using Maxwell.Agents.Models;
@@ -56,6 +57,9 @@ public sealed class ActiveSession
 
     /// <summary>How @file references in prompts are loaded for this session's agent (e.g. whether images are allowed).</summary>
     public AttachmentOptions AttachmentOptions { get; init; } = new();
+
+    /// <summary>Carries this session's tool start/end events into the running turn's stream.</summary>
+    internal ToolActivityRelay ToolActivity { get; init; } = new();
 }
 
 /// <summary>
@@ -220,15 +224,18 @@ public sealed class MaxwellSessionService
         // it already has the real SessionId.
         var hookSession = new HookSessionInfo { AgentName = agentName, ProjectId = project.Id, SessionId = string.Empty };
 
-        List<AITool> tools = WrapWithHooks(coreTools, hookSession);
+        var toolActivity = new ToolActivityRelay();
+        List<AITool> tools = WrapTools(coreTools, hookSession, toolActivity);
 
         if (catalogTools.Count > 0)
         {
-            // Catalog tools are wrapped individually, so hooks see "bash"/"create_task"/... by
-            // their real names. The two meta-tools themselves are deliberately left unwrapped:
-            // wrapping call_tool too would fire every hook twice for one call.
-            var wrappedCatalog = WrapWithHooks(catalogTools, hookSession).Cast<AIFunction>().ToList();
-            tools.AddRange(AgentToolset.CreateToolDiscoveryTools(wrappedCatalog, _toolSearch, _toolHints));
+            // Catalog tools are wrapped individually, so hooks and the activity display see
+            // "create_task"/... by their real names. The meta-tools get no hooks: wrapping call_tool
+            // would fire every hook twice for one call. search_tools is still reported as activity
+            // (it's informative); call_tool isn't, since the tool it runs reports itself.
+            var wrappedCatalog = WrapTools(catalogTools, hookSession, toolActivity).Cast<AIFunction>().ToList();
+            tools.AddRange(AgentToolset.CreateToolDiscoveryTools(wrappedCatalog, _toolSearch, _toolHints)
+                .Select(tool => tool is AIFunction { Name: "search_tools" } search ? new ObservedAIFunction(search, toolActivity) : tool));
             instructions = $"{instructions}\n\n{BuildToolDiscoverySection(wrappedCatalog)}";
         }
 
@@ -272,6 +279,7 @@ public sealed class MaxwellSessionService
             ProjectId = project.Id,
             IsNewSession = isNewSession,
             AttachmentOptions = new AttachmentOptions { SupportsImages = agentConfig.SupportsImages ?? true },
+            ToolActivity = toolActivity,
         };
     }
 
@@ -286,11 +294,22 @@ public sealed class MaxwellSessionService
     /// session.Record.Turns *before* this method returns, so callers can read
     /// session.Record.Turns[^1] right after draining the stream (see ChatConsole).
     /// </summary>
-    private List<AITool> WrapWithHooks(IEnumerable<AITool> tools, HookSessionInfo hookSession) =>
+    /// <summary>
+    /// Wraps each tool for the hook pipeline (only when a plugin registered hooks) and, always, for
+    /// live activity reporting: <c>ObservedAIFunction(HookedAIFunction(tool))</c>.
+    /// </summary>
+    private List<AITool> WrapTools(IEnumerable<AITool> tools, HookSessionInfo hookSession, ToolActivityRelay activity) =>
         tools
-            .Select(tool => _hooks.HasHooks && tool is AIFunction function
-                ? new HookedAIFunction(function, _hooks, hookSession)
-                : tool)
+            .Select(tool =>
+            {
+                if (tool is not AIFunction function)
+                {
+                    return tool;
+                }
+
+                var hooked = _hooks.HasHooks ? new HookedAIFunction(function, _hooks, hookSession) : function;
+                return (AITool)new ObservedAIFunction(hooked, activity);
+            })
             .ToList();
 
     /// <summary>
@@ -350,7 +369,7 @@ public sealed class MaxwellSessionService
         return builder.ToString();
     }
 
-    public async IAsyncEnumerable<StreamChunk> StreamAsync(
+    public async IAsyncEnumerable<StreamEvent> StreamAsync(
         ActiveSession session,
         string userMessage,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -366,21 +385,23 @@ public sealed class MaxwellSessionService
 
         // @file references are expanded after the hooks run, so a hook can still add/strip them.
         var parsed = AttachmentParser.Parse(userMessage, _paths.WorkingRoot);
+        if (parsed.Missing.Count > 0)
+        {
+            yield return new AttachmentsMissing(parsed.Missing);
+        }
+
+        // One file at a time, announcing each first: a UI shows "converting report.pdf..." while
+        // the (possibly slow) load runs, i.e. while the caller waits for the next event.
         var loader = new AttachmentLoader(session.AttachmentOptions);
         List<LoadedAttachment> attachments = [];
         foreach (var reference in parsed.References)
         {
-            attachments.Add(await loader.LoadAsync(reference, cancellationToken));
-        }
+            yield return new AttachmentLoading(reference.DisplayPath, AttachmentLoader.DescribeActivity(reference));
 
-        if (parsed.Missing.Count > 0)
-        {
-            yield return new StreamChunk(string.Empty, IsReasoning: false) { MissingAttachments = parsed.Missing };
-        }
-
-        foreach (var attachment in attachments)
-        {
-            yield return new StreamChunk(string.Empty, IsReasoning: false, attachment.ToInfo());
+            var loadTimer = Stopwatch.StartNew();
+            var attachment = await loader.LoadAsync(reference, cancellationToken);
+            attachments.Add(attachment);
+            yield return new AttachmentLoaded(attachment.ToInfo(), loadTimer.Elapsed);
         }
 
         session.Record.Turns.Add(new ChatTurnRecord
@@ -402,6 +423,8 @@ public sealed class MaxwellSessionService
 
         var fullReply = new StringBuilder();
         var reasoning = new StringBuilder();
+        List<ToolCallRecord> toolCalls = [];
+        Dictionary<string, ToolCallRecord> pendingToolCalls = [];
 
         // Collect the raw updates (not just their text) so we can reassemble a
         // full AgentResponse afterwards and read its Usage.
@@ -410,31 +433,97 @@ public sealed class MaxwellSessionService
         var stopwatch = Stopwatch.StartNew();
         double? timeToFirstTokenSeconds = null;
 
-        await foreach (var update in session.Agent.RunStreamingAsync(messages, session.Session, cancellationToken: cancellationToken))
+        // The model's stream and the tools' live activity are two producers, so they meet in a
+        // channel: the agent runs in the background writing text chunks into it, the tool wrappers
+        // (ObservedAIFunction) write start/end events into it while a tool runs, and this method
+        // just relays the channel to the caller. Reading the agent's stream directly would hold
+        // tool events back until the tool had finished.
+        var channel = Channel.CreateUnbounded<StreamEvent>(new UnboundedChannelOptions { SingleReader = true });
+        using var pumpCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        session.ToolActivity.Attach(channel.Writer);
+
+        var pump = Task.Run(async () =>
         {
-            updates.Add(update);
-
-            foreach (var content in update.Contents)
+            try
             {
-                switch (content)
+                await foreach (var update in session.Agent.RunStreamingAsync(messages, session.Session, cancellationToken: pumpCancellation.Token))
                 {
-                    case TextReasoningContent { Text.Length: > 0 } reasoningContent:
-                        timeToFirstTokenSeconds ??= stopwatch.Elapsed.TotalSeconds;
-                        reasoning.Append(reasoningContent.Text);
-                        await _hooks.RunResponseChunkAsync(hookSession, reasoningContent.Text, isReasoning: true, cancellationToken);
-                        yield return new StreamChunk(reasoningContent.Text, IsReasoning: true);
-                        break;
+                    updates.Add(update);
 
-                    case TextContent { Text.Length: > 0 } textContent:
-                        timeToFirstTokenSeconds ??= stopwatch.Elapsed.TotalSeconds;
-                        fullReply.Append(textContent.Text);
-                        await _hooks.RunResponseChunkAsync(hookSession, textContent.Text, isReasoning: false, cancellationToken);
-                        yield return new StreamChunk(textContent.Text, IsReasoning: false);
-                        break;
+                    foreach (var content in update.Contents)
+                    {
+                        switch (content)
+                        {
+                            case TextReasoningContent { Text.Length: > 0 } reasoningContent:
+                                timeToFirstTokenSeconds ??= stopwatch.Elapsed.TotalSeconds;
+                                reasoning.Append(reasoningContent.Text);
+                                await _hooks.RunResponseChunkAsync(hookSession, reasoningContent.Text, isReasoning: true, pumpCancellation.Token);
+                                channel.Writer.TryWrite(new StreamChunk(reasoningContent.Text, IsReasoning: true));
+                                break;
+
+                            case TextContent { Text.Length: > 0 } textContent:
+                                timeToFirstTokenSeconds ??= stopwatch.Elapsed.TotalSeconds;
+                                fullReply.Append(textContent.Text);
+                                await _hooks.RunResponseChunkAsync(hookSession, textContent.Text, isReasoning: false, pumpCancellation.Token);
+                                channel.Writer.TryWrite(new StreamChunk(textContent.Text, IsReasoning: false));
+                                break;
+                        }
+                    }
+                }
+
+                channel.Writer.TryComplete();
+            }
+            catch (Exception ex)
+            {
+                channel.Writer.TryComplete(ex);
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            while (await channel.Reader.WaitToReadAsync(CancellationToken.None))
+            {
+                while (channel.Reader.TryRead(out var streamEvent))
+                {
+                    if (streamEvent is ToolCallStarted started)
+                    {
+                        var startedRecord = new ToolCallRecord { Name = started.ToolName, Summary = started.Summary };
+                        toolCalls.Add(startedRecord);
+                        pendingToolCalls[started.CallId] = startedRecord;
+                    }
+                    else if (streamEvent is ToolCallCompleted completed && pendingToolCalls.Remove(completed.CallId, out var finishedRecord))
+                    {
+                        finishedRecord.DurationSeconds = completed.Duration.TotalSeconds;
+                        finishedRecord.Succeeded = completed.Succeeded;
+                        finishedRecord.Error = completed.Error;
+                    }
+
+                    yield return streamEvent;
                 }
             }
         }
+        finally
+        {
+            session.ToolActivity.Detach();
 
+            // The caller stopped early (break / exception / cancellation): stop the agent too.
+            if (!pump.IsCompleted)
+            {
+                await pumpCancellation.CancelAsync();
+            }
+
+            try
+            {
+                await pump;
+            }
+            catch (Exception)
+            {
+                // The pump never throws (it completes the channel with the error instead).
+            }
+        }
+
+        // WaitToReadAsync rethrows the agent's error once the channel is drained; reaching here
+        // means the agent finished normally.
         stopwatch.Stop();
 
         AgentResponse response = updates.ToAgentResponse();
@@ -463,6 +552,7 @@ public sealed class MaxwellSessionService
             Usage = usage,
             Reasoning = assistantReasoning,
             Speed = speed,
+            ToolCalls = toolCalls.Count > 0 ? toolCalls : null,
         });
 
         if (usage is not null)

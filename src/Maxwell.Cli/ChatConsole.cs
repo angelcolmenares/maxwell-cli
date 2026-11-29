@@ -12,6 +12,7 @@ internal static class ChatConsole
 
         // Tab completes @file references relative to the working directory; Up/Down recall earlier prompts.
         var editor = new LineEditor(workingRoot);
+        var renderer = new StreamRenderer(session.Record.Agent);
 
         while (true)
         {
@@ -34,74 +35,30 @@ internal static class ChatConsole
                 continue;
             }
 
-            var inReasoning = false;
-            var labelPrinted = false;
+            if (trimmed is "/verbose")
+            {
+                renderer.ShowToolOutput = !renderer.ShowToolOutput;
+                StreamRenderer.WriteLine($"  tool output {(renderer.ShowToolOutput ? "on" : "off")}", ConsoleColor.DarkGray);
+                continue;
+            }
+
             try
             {
-                await foreach (var chunk in service.StreamAsync(session, trimmed))
+                await foreach (var streamEvent in service.StreamAsync(session, trimmed))
                 {
-                    // @file attachments are reported before the model starts answering.
-                    if (chunk.MissingAttachments is { } missing)
-                    {
-                        PrintMissing(missing);
-                        continue;
-                    }
-
-                    if (chunk.Attachment is { } attachment)
-                    {
-                        PrintAttachment(attachment);
-                        continue;
-                    }
-
-                    if (!labelPrinted)
-                    {
-                        Console.ResetColor();
-                        Console.Write($"{session.Record.Agent}> ");
-                        labelPrinted = true;
-                    }
-
-                    if (chunk.IsReasoning)
-                    {
-                        if (!inReasoning)
-                        {
-                            Console.ForegroundColor = ConsoleColor.DarkGray;
-                            Console.Write("\n  (thinking) ");
-                            inReasoning = true;
-                        }
-
-                        Console.ForegroundColor = ConsoleColor.DarkGray;
-                        Console.Write(chunk.Text);
-                    }
-                    else
-                    {
-                        if (inReasoning)
-                        {
-                            // Switched from reasoning back to the actual answer:
-                            // start a fresh, normally-colored line for it.
-                            Console.ResetColor();
-                            Console.WriteLine();
-                            Console.Write($"{session.Record.Agent}> ");
-                            inReasoning = false;
-                        }
-
-                        Console.ForegroundColor = ConsoleColor.Cyan;
-                        Console.Write(chunk.Text);
-                    }
+                    renderer.Handle(streamEvent);
                 }
             }
             catch (Exception ex)
             {
-                Console.ResetColor();
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine();
-                Console.WriteLine($"error> {ex.Message}");
+                renderer.EndTurn();
+                StreamRenderer.WriteLine($"error> {ex.Message}", ConsoleColor.Red);
             }
             finally
             {
-                Console.ResetColor();
+                renderer.EndTurn();
             }
 
-            Console.WriteLine();
             PrintUsage(session);
             Console.WriteLine();
         }
@@ -120,15 +77,23 @@ internal static class ChatConsole
             Console.WriteLine($"  branched from: {from}");
         }
         Console.WriteLine("Type 'exit' to end the chat. Attach files with @path (Tab completes, or @\"path with spaces\").");
+        Console.WriteLine("/verbose shows each tool's output.");
         Console.WriteLine();
 
         foreach (var turn in session.Record.Turns)
         {
+            foreach (var call in turn.ToolCalls ?? [])
+            {
+                var (toolLine, toolColor) = StreamRenderer.FormatToolCall(call);
+                StreamRenderer.WriteLine(toolLine, toolColor);
+            }
+
             var label = turn.Role == "user" ? "you" : session.Record.Agent;
             Console.WriteLine($"{label}> {turn.Content}");
             foreach (var attachment in turn.Attachments ?? [])
             {
-                PrintAttachment(attachment);
+                var (attachLine, attachColor) = StreamRenderer.FormatAttachment(attachment);
+                StreamRenderer.WriteLine(attachLine, attachColor);
             }
         }
 
@@ -185,43 +150,6 @@ internal static class ChatConsole
             Console.WriteLine(
                 $"[speed] {speed.OutputTokenCount} tokens in {speed.TotalDurationSeconds:0.00}s " +
                 $"→ {speed.TokensPerSecond:0.0} tok/s (first token: {ttft})");
-        }
-
-        Console.ResetColor();
-    }
-
-    private static void PrintAttachment(AttachmentInfo attachment)
-    {
-        var size = attachment.SizeBytes > 0 ? AttachmentLoader.FormatBytes(attachment.SizeBytes) : null;
-        var detail = attachment.Kind switch
-        {
-            nameof(AttachmentKind.Image) => $"image, {size}",
-            nameof(AttachmentKind.Text) => $"text, {attachment.TextChars:N0} chars",
-            nameof(AttachmentKind.Converted) => $"{Path.GetExtension(attachment.Path).TrimStart('.').ToUpperInvariant()} → markdown, {attachment.TextChars:N0} chars",
-            nameof(AttachmentKind.Directory) => "directory listing",
-            _ => null,
-        };
-
-        if (attachment.Kind == nameof(AttachmentKind.Failed))
-        {
-            Console.ForegroundColor = ConsoleColor.Yellow;
-            Console.WriteLine($"  [attach] {attachment.Path}: skipped - {attachment.Error}");
-        }
-        else
-        {
-            Console.ForegroundColor = ConsoleColor.DarkGray;
-            Console.WriteLine($"  [attach] {attachment.Path} ({detail}{(attachment.Truncated ? ", truncated" : "")})");
-        }
-
-        Console.ResetColor();
-    }
-
-    private static void PrintMissing(IReadOnlyList<string> missing)
-    {
-        Console.ForegroundColor = ConsoleColor.Yellow;
-        foreach (var token in missing)
-        {
-            Console.WriteLine($"  [attach] {token}: file not found, sent as plain text");
         }
 
         Console.ResetColor();

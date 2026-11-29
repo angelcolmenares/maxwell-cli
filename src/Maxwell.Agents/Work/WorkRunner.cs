@@ -22,7 +22,8 @@ public interface IWorkObserver
 {
     void OnTaskStarted(WorkItem task) { }
 
-    void OnChunk(WorkItem task, StreamChunk chunk) { }
+    /// <summary>Everything the agent's turn reports: text, reasoning, tool calls, attachments (see <see cref="StreamEvent"/>).</summary>
+    void OnEvent(WorkItem task, StreamEvent streamEvent) { }
 
     /// <summary>Called with the task's final state (Done or Failed).</summary>
     void OnTaskFinished(WorkItem task) { }
@@ -169,14 +170,14 @@ public sealed class WorkRunner(MaxwellSessionService service)
         ActiveSession session, WorkItem task, string prompt, IWorkObserver observer, CancellationToken cancellationToken)
     {
         var reply = new StringBuilder();
-        await foreach (var chunk in service.StreamAsync(session, prompt, cancellationToken))
+        await foreach (var streamEvent in service.StreamAsync(session, prompt, cancellationToken))
         {
-            if (!chunk.IsReasoning)
+            if (streamEvent is StreamChunk { IsReasoning: false } chunk)
             {
                 reply.Append(chunk.Text);
             }
 
-            observer.OnChunk(task, chunk);
+            observer.OnEvent(task, streamEvent);
         }
 
         return reply.ToString();
