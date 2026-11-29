@@ -1,0 +1,175 @@
+using Maxwell.Cli.Markdown;
+
+namespace Maxwell.Agents.Tests;
+
+public sealed class MarkdownRenderingTests
+{
+    [Fact]
+    public void Paragraphs_wrap_at_word_boundaries()
+    {
+        Assert.Equal(
+            "The quick brown fox\njumps over the lazy\ndog and keeps\nrunning far away\n",
+            Render("The quick brown fox jumps over the lazy dog and keeps running far away", width: 20));
+    }
+
+    [Fact]
+    public void Inline_markers_become_styles_and_disappear()
+    {
+        Assert.Equal(
+            "Use bold, italic, code and old text.\n",
+            Render("Use **bold**, *italic*, `code` and ~~old~~ text."));
+    }
+
+    [Fact]
+    public void Inline_styles_apply_to_the_marked_text_only()
+    {
+        var formatter = new InlineFormatter();
+        var segments = "x **bold** *it* `code` ~~gone~~ ***both*** y"
+            .Split(' ')
+            .SelectMany(word => formatter.Format(word))
+            .Select(segment => (segment.Text, segment.Style))
+            .ToArray();
+
+        Assert.Equal(
+            new[]
+            {
+                ("x", TextStyle.None), ("bold", TextStyle.Bold), ("it", TextStyle.Italic), ("code", TextStyle.Code),
+                ("gone", TextStyle.Strike), ("both", TextStyle.Bold | TextStyle.Italic), ("y", TextStyle.None),
+            },
+            segments);
+    }
+
+    [Fact]
+    public void Characters_meant_literally_are_kept()
+    {
+        const string text = "a*b, snake_case, __init__, 2 * 3, array[0] and [1]";
+        Assert.Equal(text + "\n", Render(text));
+        Assert.Equal("*not italic*\n", Render(@"\*not italic\*"));
+        Assert.Equal("--flag value\n", Render("--flag value"));
+    }
+
+    [Fact]
+    public void Links_show_their_text_then_the_url()
+    {
+        Assert.Equal("See the docs (https://x.dev) now.\n", Render("See [the docs](https://x.dev) now."));
+        Assert.Equal("https://x.dev\n", Render("[https://x.dev](https://x.dev)"));
+    }
+
+    [Fact]
+    public void Headings_and_lists()
+    {
+        const string markdown = "# Title\n\nSome text.\n\n- one\n- two\n  - nested\n1. first\n2. second\n- [ ] todo\n- [x] done\n";
+        Assert.Equal(
+            "Title\n\nSome text.\n\n• one\n• two\n  ◦ nested\n1. first\n2. second\n☐ todo\n☑ done\n",
+            Render(markdown));
+    }
+
+    [Fact]
+    public void List_items_and_quotes_wrap_under_their_own_text()
+    {
+        Assert.Equal("• alpha beta gamma\n  delta epsilon\n", Render("- alpha beta gamma delta epsilon", width: 20));
+        Assert.Equal("│ quoted text that\n│ wraps\n", Render("> quoted text that wraps", width: 20));
+    }
+
+    [Fact]
+    public void Code_fences_are_verbatim_and_keep_their_fence_lines()
+    {
+        const string markdown = "```cs\nvar x = a*b; // **not bold** [x](y)\n\n    indented\n```\nafter";
+        Assert.Equal("```cs\nvar x = a*b; // **not bold** [x](y)\n\n    indented\n```\nafter\n", Render(markdown));
+    }
+
+    [Fact]
+    public void Rules_are_told_apart_from_bold_and_list_items()
+    {
+        Assert.Equal("above\n\n──────────\nbelow\n", Render("above\n\n---\nbelow", width: 10));
+        Assert.Equal("bold at line start\n", Render("**bold** at line start"));
+        Assert.Equal("• item\n", Render("* item"));
+    }
+
+    [Fact]
+    public void Blank_lines_collapse_and_leading_trailing_ones_are_dropped()
+    {
+        Assert.Equal("Hello\n\nWorld\n", Render("\n\nHello\n\n\n\nWorld\n\n"));
+    }
+
+    [Fact]
+    public void After_the_agent_label_a_paragraph_continues_but_blocks_start_a_new_line()
+    {
+        Assert.Equal("Hi there\n", Render("Hi there", startColumn: 9));
+        Assert.Equal("\nTitle\n", Render("# Title", startColumn: 9));
+        Assert.Equal("\n• a\n", Render("- a", startColumn: 9));
+    }
+
+    [Fact]
+    public void Tables_get_borders_and_alignment()
+    {
+        const string markdown = "| Tool | Time |\n|------|-----:|\n| bash | 12.4s |\n| read | 0.1s |\nafter";
+        Assert.Equal(
+            "┌──────┬───────┐\n" +
+            "│ Tool │  Time │\n" +
+            "├──────┼───────┤\n" +
+            "│ bash │ 12.4s │\n" +
+            "│ read │  0.1s │\n" +
+            "└──────┴───────┘\n" +
+            "after\n",
+            Render(markdown));
+    }
+
+    [Fact]
+    public void Wide_tables_shrink_and_wrap_cells()
+    {
+        const string markdown = "| a | long text here please |\n|---|---|\n| b | x |";
+        Assert.Equal(
+            "┌───┬──────────────┐\n" +
+            "│ a │ long text    │\n" +
+            "│   │ here please  │\n" +
+            "├───┼──────────────┤\n" +
+            "│ b │ x            │\n" +
+            "└───┴──────────────┘\n",
+            Render(markdown, width: 20));
+    }
+
+    [Fact]
+    public void Pipe_rows_without_a_separator_are_left_as_written()
+    {
+        Assert.Equal("| just | pipes |\n", Render("| just | pipes |"));
+    }
+
+    [Fact]
+    public void Output_does_not_depend_on_how_the_text_is_chunked()
+    {
+        const string markdown =
+            "Intro with **bold** and a [link](http://a.b).\n\n## Steps\n\n1. Run `dotnet test`\n2. Check *all* results\n" +
+            "   continued line\n\n> note: careful\n\n```bash\necho \"**raw**\"\n```\n\n| k | v |\n|:-:|---|\n| x | `y|z` |\n\n---\nEnd";
+
+        var whole = Render(markdown, width: 30);
+        Assert.Equal(whole, Render(markdown, width: 30, chunkSize: 1));
+        Assert.Equal(whole, Render(markdown, width: 30, chunkSize: 7));
+    }
+
+    [Fact]
+    public void Ansi_styles_are_written_and_reset_at_line_end()
+    {
+        Assert.Equal("\u001b[0;1mb\u001b[0m\n", Render("**b**", ansi: true));
+        Assert.Equal("\u001b[0;33mx\u001b[0m\n", Render("`x`", ansi: true));
+    }
+
+    [Fact]
+    public void Table_rows_split_on_unescaped_pipes_outside_code()
+    {
+        Assert.Equal(new[] { "a", "b|c", "`d|e`" }, MarkdownTable.SplitRow(@"| a | b\|c | `d|e` |").ToArray());
+    }
+
+    private static string Render(string markdown, int width = 80, int startColumn = 0, int chunkSize = int.MaxValue, bool ansi = false)
+    {
+        var output = new StringWriter();
+        var writer = new MarkdownStreamWriter(output, () => width, ansi, startColumn);
+        for (var i = 0; i < markdown.Length; i += chunkSize)
+        {
+            writer.Write(markdown.Substring(i, Math.Min(chunkSize, markdown.Length - i)));
+        }
+
+        writer.Complete();
+        return output.ToString();
+    }
+}
