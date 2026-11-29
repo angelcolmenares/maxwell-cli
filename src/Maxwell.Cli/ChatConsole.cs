@@ -1,4 +1,5 @@
 using Maxwell.Agents;
+using Maxwell.Agents.Attachments;
 using Microsoft.Extensions.AI;
 
 namespace Maxwell.Cli;
@@ -31,13 +32,32 @@ internal static class ChatConsole
                 continue;
             }
 
-            Console.Write($"{session.Record.Agent}> ");
-
             var inReasoning = false;
+            var labelPrinted = false;
             try
             {
                 await foreach (var chunk in service.StreamAsync(session, trimmed))
                 {
+                    // @file attachments are reported before the model starts answering.
+                    if (chunk.MissingAttachments is { } missing)
+                    {
+                        PrintMissing(missing);
+                        continue;
+                    }
+
+                    if (chunk.Attachment is { } attachment)
+                    {
+                        PrintAttachment(attachment);
+                        continue;
+                    }
+
+                    if (!labelPrinted)
+                    {
+                        Console.ResetColor();
+                        Console.Write($"{session.Record.Agent}> ");
+                        labelPrinted = true;
+                    }
+
                     if (chunk.IsReasoning)
                     {
                         if (!inReasoning)
@@ -97,13 +117,17 @@ internal static class ChatConsole
         {
             Console.WriteLine($"  branched from: {from}");
         }
-        Console.WriteLine("Type 'exit' to end the chat.");
+        Console.WriteLine("Type 'exit' to end the chat. Attach files with @path (or @\"path with spaces\").");
         Console.WriteLine();
 
         foreach (var turn in session.Record.Turns)
         {
             var label = turn.Role == "user" ? "you" : session.Record.Agent;
             Console.WriteLine($"{label}> {turn.Content}");
+            foreach (var attachment in turn.Attachments ?? [])
+            {
+                PrintAttachment(attachment);
+            }
         }
 
         if (session.Record.Turns.Count > 0)
@@ -159,6 +183,43 @@ internal static class ChatConsole
             Console.WriteLine(
                 $"[speed] {speed.OutputTokenCount} tokens in {speed.TotalDurationSeconds:0.00}s " +
                 $"→ {speed.TokensPerSecond:0.0} tok/s (first token: {ttft})");
+        }
+
+        Console.ResetColor();
+    }
+
+    private static void PrintAttachment(AttachmentInfo attachment)
+    {
+        var size = attachment.SizeBytes > 0 ? AttachmentLoader.FormatBytes(attachment.SizeBytes) : null;
+        var detail = attachment.Kind switch
+        {
+            nameof(AttachmentKind.Image) => $"image, {size}",
+            nameof(AttachmentKind.Text) => $"text, {attachment.TextChars:N0} chars",
+            nameof(AttachmentKind.Converted) => $"{Path.GetExtension(attachment.Path).TrimStart('.').ToUpperInvariant()} → markdown, {attachment.TextChars:N0} chars",
+            nameof(AttachmentKind.Directory) => "directory listing",
+            _ => null,
+        };
+
+        if (attachment.Kind == nameof(AttachmentKind.Failed))
+        {
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine($"  [attach] {attachment.Path}: skipped - {attachment.Error}");
+        }
+        else
+        {
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.WriteLine($"  [attach] {attachment.Path} ({detail}{(attachment.Truncated ? ", truncated" : "")})");
+        }
+
+        Console.ResetColor();
+    }
+
+    private static void PrintMissing(IReadOnlyList<string> missing)
+    {
+        Console.ForegroundColor = ConsoleColor.Yellow;
+        foreach (var token in missing)
+        {
+            Console.WriteLine($"  [attach] {token}: file not found, sent as plain text");
         }
 
         Console.ResetColor();

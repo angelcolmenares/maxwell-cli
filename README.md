@@ -21,6 +21,7 @@ maxwell/
 - [On-disk layout](#on-disk-layout)
 - [Skills](#skills): [SkillSmith](#skillsmith), [AgentSmith](#agentsmith), [Built-in skills](#built-in-skills)
 - **[Browsing and searching the web](#browsing-and-searching-the-web)**: [Quick start](#quick-start), [`web-browser`](#the-web-browser-skill), [`web-search`](#the-web-search-skill), [Setting up SearXNG](#setting-up-searxng)
+- [Attaching files with `@`](#attaching-files-with-)
 - [Tasks and `maxwell-cli work`](#tasks-and-maxwell-cli-work)
 - [Tool discovery](#tool-discovery) (how agents find tools; not web search)
 - [Plugins](#plugins)
@@ -399,6 +400,55 @@ service restrict automated queries: fine for light personal use, but worth knowi
   instructions, but it has no `bash`, so it can't copy skill folders: do that step by hand.)
 - **Only for one project.** Put the folder in the project's `.maxwell/skills/<AgentName>/`
   instead (both locations are checked).
+
+## Attaching files with `@`
+
+Reference any file or folder in a prompt with `@path` and Maxwell attaches it to that
+message - the same convention as Claude Code or Gemini CLI:
+
+```
+you> what's wrong in this screenshot? @screenshots/error.png
+  [attach] screenshots/error.png (image, 182.4 KB)
+you> summarize @docs/Q3-report.pdf and compare it with @"notes/meeting notes.docx"
+  [attach] docs/Q3-report.pdf (PDF → markdown, 48,210 chars)
+  [attach] notes/meeting notes.docx (DOCX → markdown, 3,904 chars)
+you> refactor @src/Program.cs
+```
+
+Paths are relative to the working directory (absolute and `~/...` work too); quote paths
+with spaces as `@"..."`. An `@token` only counts if the file exists, so `@Maxwell`, e-mail
+addresses and decorators are left alone, and trailing punctuation (`@main.cs,`) is ignored.
+Paths that look like files but don't exist get a warning and are sent as plain text.
+
+What happens depends on the file:
+
+| File | How it reaches the model |
+| --- | --- |
+| `.png .jpg .jpeg .gif .webp .bmp` | Sent **natively** as an image part (`image_url` data URI on llama.cpp's `/v1/chat/completions`) |
+| `.pdf .docx .pptx .xlsx .xls .epub .msg .html .ipynb .zip`, audio | Converted to Markdown with [markitdown](https://github.com/microsoft/markitdown), then inlined |
+| Any text file (code, `.md`, `.json`, `.csv`, ...) | Inlined as-is (UTF-8, falling back to Latin-1) |
+| A directory | A file listing (skipping `.git`, `bin`, `obj`, `node_modules`, ...) |
+| Unknown binary | markitdown is tried; otherwise it's skipped with a warning |
+
+Inlined text is wrapped in `<attachment path="..." media-type="...">...</attachment>` and
+cut at 100,000 characters (the model is told to use its `read` tool for the rest).
+Anything that can't be attached is reported both to you (`[attach] ...: skipped - reason`)
+and to the model, so it doesn't pretend to have read it. Expansion happens after the
+`OnUserPromptAsync` hooks run, and works the same in `maxwell-cli work` task descriptions.
+
+**Requirements**
+
+- **Images**: the model must be multimodal *and* llama.cpp must have its projector loaded,
+  e.g. `llama-server -m gemma-3-12b-it.gguf --mmproj mmproj-gemma-3-12b-it.gguf`, or
+  `llama-server -hf ggml-org/gemma-3-12b-it-GGUF` (downloads the mmproj automatically).
+  For a text-only agent set `"supportsImages": false` in its `agents.json` entry and
+  `@images` are skipped with a warning instead of the request failing.
+- **Documents**: `pip install 'markitdown[all]'`, so `markitdown` is on PATH. To use a
+  different executable (a venv, `uvx markitdown`, ...) set `MAXWELL_MARKITDOWN` to its path.
+
+The transcript in `{sessionId}.json` records which files were attached to each turn; the
+image bytes and converted text themselves are part of the serialized session, so a resumed
+session still "sees" them (and big attachments make that file correspondingly bigger).
 
 ## Tasks and `maxwell-cli work`
 

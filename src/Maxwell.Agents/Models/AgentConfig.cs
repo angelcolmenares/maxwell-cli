@@ -42,4 +42,13 @@ public sealed class AgentConfig
     /// calling for each tool is more reliable than the call_tool indirection.
     /// </summary>
     public bool? ToolDiscovery { get; set; }
+
+    /// <summary>
+    /// Whether this agent's model accepts images natively, so <c>@picture.png</c> in a prompt is
+    /// sent as an image part. Defaults to true when omitted. For llama.cpp this needs the model's
+    /// multimodal projector loaded (<c>llama-server --mmproj ...</c>, or <c>-hf</c> with a repo
+    /// that ships one); set it to false for text-only models, and @images are then skipped with
+    /// a warning instead of the request failing.
+    /// </summary>
+    public bool? SupportsImages { get; set; }
 }

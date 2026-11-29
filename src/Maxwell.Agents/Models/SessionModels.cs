@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Maxwell.Agents.Attachments;
 using Microsoft.Extensions.AI;
 
 namespace Maxwell.Agents.Models;
@@ -80,6 +81,12 @@ public sealed class ChatTurnRecord
 
     /// <summary>Generation speed for this turn (assistant turns only).</summary>
     public TokenSpeed? Speed { get; set; }
+
+    /// <summary>
+    /// Files referenced with @path in this turn (user turns only). Metadata only: the bytes /
+    /// converted text the model saw live in <see cref="SessionRecord.SerializedThread"/>.
+    /// </summary>
+    public List<AttachmentInfo>? Attachments { get; set; }
 }
 
 /// <summary>

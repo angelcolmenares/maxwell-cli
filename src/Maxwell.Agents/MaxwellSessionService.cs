@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Maxwell.Agents.Attachments;
 using Maxwell.Agents.Hooks;
 using Maxwell.Agents.Models;
 using Maxwell.Agents.Plugins;
@@ -52,6 +53,9 @@ public sealed class ActiveSession
 
     /// <summary>True when this call created a brand-new session id.</summary>
     public required bool IsNewSession { get; init; }
+
+    /// <summary>How @file references in prompts are loaded for this session's agent (e.g. whether images are allowed).</summary>
+    public AttachmentOptions AttachmentOptions { get; init; } = new();
 }
 
 /// <summary>
@@ -267,6 +271,7 @@ public sealed class MaxwellSessionService
             Record = record,
             ProjectId = project.Id,
             IsNewSession = isNewSession,
+            AttachmentOptions = new AttachmentOptions { SupportsImages = agentConfig.SupportsImages ?? true },
         };
     }
 
@@ -359,12 +364,41 @@ public sealed class MaxwellSessionService
 
         userMessage = await _hooks.RunUserPromptAsync(hookSession, userMessage, cancellationToken);
 
+        // @file references are expanded after the hooks run, so a hook can still add/strip them.
+        var parsed = AttachmentParser.Parse(userMessage, _paths.WorkingRoot);
+        var loader = new AttachmentLoader(session.AttachmentOptions);
+        List<LoadedAttachment> attachments = [];
+        foreach (var reference in parsed.References)
+        {
+            attachments.Add(await loader.LoadAsync(reference, cancellationToken));
+        }
+
+        if (parsed.Missing.Count > 0)
+        {
+            yield return new StreamChunk(string.Empty, IsReasoning: false) { MissingAttachments = parsed.Missing };
+        }
+
+        foreach (var attachment in attachments)
+        {
+            yield return new StreamChunk(string.Empty, IsReasoning: false, attachment.ToInfo());
+        }
+
         session.Record.Turns.Add(new ChatTurnRecord
         {
             Role = "user",
             Content = userMessage,
             Timestamp = DateTimeOffset.UtcNow,
+            Attachments = attachments.Count > 0 ? attachments.Select(a => a.ToInfo()).ToList() : null,
         });
+
+        // Plain prompts keep going through the string overload exactly as before; prompts with
+        // attachments become one multimodal user message (text + image/document parts).
+        IEnumerable<ChatMessage> messages =
+        [
+            attachments.Count > 0
+                ? AttachmentMessageBuilder.Build(userMessage, attachments)
+                : new ChatMessage(ChatRole.User, userMessage),
+        ];
 
         var fullReply = new StringBuilder();
         var reasoning = new StringBuilder();
@@ -376,7 +410,7 @@ public sealed class MaxwellSessionService
         var stopwatch = Stopwatch.StartNew();
         double? timeToFirstTokenSeconds = null;
 
-        await foreach (var update in session.Agent.RunStreamingAsync(userMessage, session.Session, cancellationToken: cancellationToken))
+        await foreach (var update in session.Agent.RunStreamingAsync(messages, session.Session, cancellationToken: cancellationToken))
         {
             updates.Add(update);
 
