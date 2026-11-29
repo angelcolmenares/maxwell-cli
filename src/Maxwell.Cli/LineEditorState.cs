@@ -11,8 +11,11 @@ internal enum EditAction
     /// <summary>Enter: the line is done.</summary>
     Submit,
 
-    /// <summary>Ctrl+D on an empty line: end of input, like Console.ReadLine returning null.</summary>
+    /// <summary>Ctrl+D or Ctrl+C on an empty line: end of input, like Console.ReadLine returning null.</summary>
     EndOfInput,
+
+    /// <summary>Ctrl+C with text on the line: drop it and start a fresh prompt (as shells do).</summary>
+    CancelLine,
 
     /// <summary>Tab was ambiguous: print <see cref="EditResult.Candidates"/> under the prompt, then redraw.</summary>
     ShowCandidates,
@@ -155,6 +158,15 @@ internal sealed class LineEditorState(Func<string, int, PathCompletion?> complet
                 return Redraw();
             case '\u0017': // Ctrl+W - delete previous word
                 return DeletePreviousWord();
+            case '\u0003': // Ctrl+C (delivered as a key while the prompt is being edited)
+                if (_text.Length == 0)
+                {
+                    return new EditResult(EditAction.EndOfInput);
+                }
+
+                SetText(string.Empty);
+                return new EditResult(EditAction.CancelLine);
+
             case '\u0004': // Ctrl+D - end of input on an empty line, delete forward otherwise
                 if (_text.Length == 0)
                 {

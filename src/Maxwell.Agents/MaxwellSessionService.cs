@@ -504,6 +504,7 @@ public sealed class MaxwellSessionService
             }
         }, CancellationToken.None);
 
+        var finished = false;
         try
         {
             while (await channel.Reader.WaitToReadAsync(CancellationToken.None))
@@ -526,6 +527,8 @@ public sealed class MaxwellSessionService
                     yield return streamEvent;
                 }
             }
+
+            finished = true;
         }
         finally
         {
@@ -544,6 +547,22 @@ public sealed class MaxwellSessionService
             catch (Exception)
             {
                 // The pump never throws (it completes the channel with the error instead).
+            }
+
+            // Interrupted by the user (Ctrl+C / Esc): keep what was said so far in the transcript,
+            // marked as such, so a resumed session shows where it stopped. (The model's own history
+            // only records completed turns, so it won't treat the half answer as given.)
+            if (!finished && cancellationToken.IsCancellationRequested)
+            {
+                session.Record.Turns.Add(new ChatTurnRecord
+                {
+                    Role = "assistant",
+                    Content = fullReply.Length > 0 ? $"{fullReply}\n\n[interrupted]" : "[interrupted]",
+                    Timestamp = DateTimeOffset.UtcNow,
+                    Reasoning = reasoning.Length > 0 ? reasoning.ToString() : null,
+                    ToolCalls = toolCalls.Count > 0 ? toolCalls : null,
+                });
+                _sessions.SaveRecord(session.ProjectId, session.Record);
             }
         }
 

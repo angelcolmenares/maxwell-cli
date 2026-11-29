@@ -28,7 +28,7 @@ internal static class ChatConsole
             }
 
             var trimmed = input.Trim();
-            if (trimmed is "exit" or "quit" or ":q")
+            if (IsExitCommand(trimmed))
             {
                 break;
             }
@@ -52,21 +52,9 @@ internal static class ChatConsole
                 continue;
             }
 
-            try
+            if (!await RunTurnAsync(service, session, trimmed, renderer, editor))
             {
-                await foreach (var streamEvent in service.StreamAsync(session, trimmed))
-                {
-                    renderer.Handle(streamEvent);
-                }
-            }
-            catch (Exception ex)
-            {
-                renderer.EndTurn();
-                StreamRenderer.WriteLine($"error> {ex.Message}", ConsoleColor.Red);
-            }
-            finally
-            {
-                renderer.EndTurn();
+                continue; // interrupted: no usage line
             }
 
             PrintUsage(session);
@@ -75,6 +63,74 @@ internal static class ChatConsole
 
         Console.WriteLine();
         Console.WriteLine($"Saved. Resume with: maxwell-cli --session {session.Record.SessionId}");
+    }
+
+    /// <summary>exit, quit, :q, /exit, /quit, /q - any case.</summary>
+    internal static bool IsExitCommand(string input) =>
+        input.ToLowerInvariant() is "exit" or "quit" or ":q" or "/exit" or "/quit" or "/q";
+
+    /// <summary>
+    /// Runs one turn. Ctrl+C or Esc stops it (the model call, a running tool or script, a markitdown
+    /// conversion) and returns to the prompt; a second Ctrl+C while it is still stopping exits for
+    /// real, as an escape hatch. Returns false when the turn was interrupted.
+    /// </summary>
+    private static async Task<bool> RunTurnAsync(
+        MaxwellSessionService service, ActiveSession session, string prompt, StreamRenderer renderer, LineEditor editor)
+    {
+        using var turn = new CancellationTokenSource();
+
+        void Interrupt()
+        {
+            try
+            {
+                turn.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The turn already finished.
+            }
+        }
+
+        ConsoleCancelEventHandler onCtrlC = (_, e) =>
+        {
+            if (!turn.IsCancellationRequested)
+            {
+                e.Cancel = true; // first Ctrl+C: stop the turn, keep Maxwell running
+                Interrupt();
+            }
+        };
+
+        Console.CancelKeyPress += onCtrlC;
+        var watcher = TurnKeyWatcher.Start(editor, onEscape: Interrupt);
+        try
+        {
+            await foreach (var streamEvent in service.StreamAsync(session, prompt, turn.Token))
+            {
+                renderer.Handle(streamEvent);
+            }
+
+            renderer.EndTurn();
+            return true;
+        }
+        catch (Exception) when (turn.IsCancellationRequested)
+        {
+            renderer.EndTurn(interrupted: true);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            renderer.EndTurn();
+            StreamRenderer.WriteLine($"error> {ex.Message}", ConsoleColor.Red);
+            return true;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCtrlC;
+            if (watcher is not null)
+            {
+                await watcher.DisposeAsync();
+            }
+        }
     }
 
     private static void PrintBanner(ActiveSession session)
@@ -86,7 +142,8 @@ internal static class ChatConsole
         {
             Console.WriteLine($"  branched from: {from}");
         }
-        Console.WriteLine("Type 'exit' to end the chat. Attach files with @path (Tab completes, or @\"path with spaces\").");
+        Console.WriteLine("Type /exit (or /quit, /q, exit) to end the chat - or Ctrl+C on an empty prompt.");
+        Console.WriteLine("Esc or Ctrl+C stops the agent mid-answer. Attach files with @path (Tab completes, or @\"path with spaces\").");
         Console.WriteLine("/verbose shows each tool's output; /markdown switches answer formatting off/on.");
         Console.WriteLine();
 
