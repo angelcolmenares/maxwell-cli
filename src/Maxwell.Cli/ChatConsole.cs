@@ -14,6 +14,9 @@ internal static class ChatConsole
         var editor = new LineEditor(workingRoot);
         var renderer = new StreamRenderer(session.Record.Agent);
 
+        // Project libraries need the user's OK the first time they run; the chat can ask.
+        service.LibraryApprover = new ConsoleLibraryApprover(renderer);
+
         while (true)
         {
             var input = editor.ReadLine("you> ");

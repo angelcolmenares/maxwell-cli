@@ -23,6 +23,7 @@ maxwell/
 - **[Browsing and searching the web](#browsing-and-searching-the-web)**: [Quick start](#quick-start), [`web-browser`](#the-web-browser-skill), [`web-search`](#the-web-search-skill), [Setting up SearXNG](#setting-up-searxng)
 - [What you see while an agent works](#what-you-see-while-an-agent-works)
 - [Attaching files with `@`](#attaching-files-with-)
+- [Libraries](#libraries) (runnable scripts agents can discover and use)
 - [Tasks and `maxwell-cli work`](#tasks-and-maxwell-cli-work)
 - [Tool discovery](#tool-discovery) (how agents find tools; not web search)
 - [Plugins](#plugins)
@@ -52,6 +53,7 @@ maxwell-cli --session 121313 --agent MyAgent
 maxwell-cli --agent MyAgent
 maxwell-cli work            # run this project's pending tasks (see Tasks)
 maxwell-cli tasks           # list this project's task board
+maxwell-cli libraries       # list the libraries (see Libraries)
 ```
 
 ## On-disk layout
@@ -504,6 +506,80 @@ and to the model, so it doesn't pretend to have read it. Expansion happens after
 The transcript in `{sessionId}.json` records which files were attached to each turn; the
 image bytes and converted text themselves are part of the serialized session, so a resumed
 session still "sees" them (and big attachments make that file correspondingly bigger).
+
+## Libraries
+
+A library is a single script an agent can discover, read instructions for, and run - like a
+skill, but one runnable file. Put them in:
+
+- `~/.maxwell/scripts/` - yours, available in every project;
+- `./.maxwell/scripts/` - the project's (a script here replaces a home one with the same name).
+
+Supported: `.sh`/`.bash` (bash), `.py` (`python3`, `python` on Windows), `.js`/`.mjs`/`.cjs`
+(node), `.ps1` (pwsh) and `.cs` (`dotnet run file.cs`, .NET 10 file-based apps). The library's
+name is its file name.
+
+The frontmatter and instructions are a comment block at the top of the script, so the file
+still runs as-is: after an optional shebang (and `#:` directives in C#), a `---` comment line,
+`key: value` lines, another `---`, then the instructions - the comment lines that follow.
+
+```bash
+#!/usr/bin/env bash
+# ---
+# description: Show the current date and time in one or more time zones.
+# timeout: 30
+# ---
+# Pass IANA time zone names as arguments, e.g. America/Bogota Europe/Madrid.
+# With no arguments it prints the local time.
+for zone in "${@:-}"; do TZ="$zone" date; done
+```
+
+```csharp
+#:package Humanizer@2.14.1
+// ---
+// description: >
+//   Call the billing API and print the open invoices.
+// ---
+// Needs BILLING_TOKEN in the environment. Prints one invoice per line.
+Console.WriteLine("...");
+```
+
+| Key | |
+| --- | --- |
+| `description` | Required. What it does and when to use it - the agent sees this in its catalog. `>` / `\|` continue it over indented lines, as in YAML. |
+| `interpreter` | Optional. Runs it with another command line, e.g. `uv run`, `bun`, `python3.12`; the script path and arguments are appended. |
+| `timeout` | Optional. Seconds before it is killed (default 120, max 600). |
+| anything else | Kept and shown by `get_library` (e.g. `author:`, `version:`). |
+
+Agents with the default tool profile get the catalog (name + description of each library) in
+their instructions, plus two tools: **`get_library(name)`** returns the instructions, and
+**`run_library(name, arguments, input?, timeoutSeconds?)`** runs it in the project's working
+directory and returns its exit code, stdout and stderr. Arguments are passed as a list (no shell
+quoting); `input` goes to stdin; the script gets `MAXWELL_WORKING_DIR`, `MAXWELL_LIBRARY_DIR` and
+`MAXWELL_LIBRARY_NAME` in its environment. `"libraries": false` in an agent's `agents.json`
+entry turns them off for that agent. The catalog is read when a session starts.
+
+**Trust.** Home libraries are yours and run directly. A project library may have come with a
+repository someone else wrote, so the first time an agent runs it the chat asks:
+
+```
+  ⚠ Run project library deploy.sh for the first time?
+    Deploys the static site to the staging bucket.
+    runs: bash /repo/.maxwell/scripts/deploy.sh --dry-run
+    [y] yes, trust this version   [n] no   [v] view the script  ›
+```
+
+"y" approves that exact version (path + SHA-256, stored in `~/.maxwell/trusted-libraries.json`,
+never in the project); if the script changes, you're asked again. `maxwell-cli work` can't ask,
+so it refuses unapproved project libraries and the agent is told how to get them approved:
+
+```bash
+maxwell-cli libraries                  # list them: home/project, approved or not, and broken files
+maxwell-cli libraries trust deploy.sh  # approve the current version
+```
+
+On Windows, `.sh` libraries run with Git for Windows' bash (found in its usual install
+folders); set `MAXWELL_BASH` to use another one.
 
 ## Tasks and `maxwell-cli work`
 
