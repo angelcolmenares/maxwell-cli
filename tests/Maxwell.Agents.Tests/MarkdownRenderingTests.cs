@@ -146,6 +146,48 @@ public sealed class MarkdownRenderingTests
     }
 
     [Fact]
+    public void Tables_with_emoji_and_cjk_keep_their_borders_aligned()
+    {
+        const string markdown =
+            "| Detalle | Valor |\n|---|---|\n| Estado | ✅ Merged |\n| Método | Squash merge (fast-forward) |\n| Idioma | 日本語 🇨🇴 ❤️ |";
+
+        var lines = Render(markdown).TrimEnd('\n').Split('\n');
+
+        // Every line of the box is exactly as wide on screen as the top border.
+        var expected = TextWidth.Of(lines[0]);
+        Assert.All(lines, line => Assert.Equal(expected, TextWidth.Of(line)));
+        Assert.Contains("│ Estado  │ ✅ Merged                   │", lines);
+    }
+
+    [Fact]
+    public void Wide_characters_count_as_two_columns_when_wrapping()
+    {
+        // 5 emoji = 10 columns: in a 9-column terminal the 5th goes to the next line.
+        Assert.Equal("🚀 🚀 🚀\n🚀 🚀\n", Render("🚀 🚀 🚀 🚀 🚀", width: 9));
+    }
+
+    [Theory]
+    [InlineData("abc", 3)]
+    [InlineData("Método", 6)]
+    [InlineData("e\u0301", 1)]         // e + combining acute accent
+    [InlineData("✅", 2)]
+    [InlineData("✓ ☐ ☑ → •", 9)]       // text-style symbols stay narrow
+    [InlineData("❤️", 2)]               // U+2764 + VS16
+    [InlineData("日本語", 6)]
+    [InlineData("🇨🇴", 2)]               // flag: two regional indicators
+    [InlineData("👨‍👩‍👧", 2)]           // ZWJ family sequence
+    public void Measures_terminal_columns_not_string_length(string text, int width) =>
+        Assert.Equal(width, TextWidth.Of(text));
+
+    [Fact]
+    public void Splits_between_whole_characters()
+    {
+        Assert.Equal(("ab", "✅c"), TextWidth.Split("ab✅c", 3));
+        Assert.Equal(("ab✅", "c"), TextWidth.Split("ab✅c", 4));
+        Assert.Equal(("🇨🇴", "x"), TextWidth.Split("🇨🇴x", 1)); // at least one character, never half a flag
+    }
+
+    [Fact]
     public void Pipe_rows_without_a_separator_are_left_as_written()
     {
         Assert.Equal("| just | pipes |\n", Render("| just | pipes |"));
