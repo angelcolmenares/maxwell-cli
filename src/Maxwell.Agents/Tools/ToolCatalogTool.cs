@@ -136,10 +136,16 @@ public sealed class ToolCatalogTool
         try
         {
             var result = await tool.InvokeAsync(functionArguments, cancellationToken);
+            // AIFunctionFactory-created functions hand back their return value already serialized as a
+            // JsonElement, so a tool that returns a string arrives here as a JSON string. Unwrap it -
+            // re-serializing would give the model the text in quotes with every newline escaped.
             return result switch
             {
                 null => "(no output)",
                 string text => text,
+                JsonElement { ValueKind: JsonValueKind.String } element => element.GetString() ?? string.Empty,
+                JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined } => "(no output)",
+                JsonElement element => element.GetRawText(),
                 _ => JsonSerializer.Serialize(result),
             };
         }
