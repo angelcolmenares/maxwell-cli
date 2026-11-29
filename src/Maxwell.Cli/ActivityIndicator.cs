@@ -76,6 +76,29 @@ internal sealed class ActivityIndicator
         }
     }
 
+    /// <summary>Removes the activity line without writing anything in its place (the cursor stays on that line).</summary>
+    public void Clear()
+    {
+        lock (_consoleLock)
+        {
+            if (_stopped)
+            {
+                return;
+            }
+
+            _stopped = true;
+            _timer?.Dispose();
+
+            if (_animate)
+            {
+                Console.ResetColor();
+                Console.Write('\r');
+                Console.Write(new string(' ', _drawnLength));
+                Console.Write('\r');
+            }
+        }
+    }
+
     private void Tick()
     {
         lock (_consoleLock)

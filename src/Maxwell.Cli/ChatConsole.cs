@@ -35,6 +35,13 @@ internal static class ChatConsole
                 continue;
             }
 
+            if (trimmed is "/markdown")
+            {
+                renderer.RenderMarkdown = !renderer.RenderMarkdown;
+                StreamRenderer.WriteLine($"  markdown rendering {(renderer.RenderMarkdown ? "on" : "off")}", ConsoleColor.DarkGray);
+                continue;
+            }
+
             if (trimmed is "/verbose")
             {
                 renderer.ShowToolOutput = !renderer.ShowToolOutput;
@@ -77,7 +84,7 @@ internal static class ChatConsole
             Console.WriteLine($"  branched from: {from}");
         }
         Console.WriteLine("Type 'exit' to end the chat. Attach files with @path (Tab completes, or @\"path with spaces\").");
-        Console.WriteLine("/verbose shows each tool's output.");
+        Console.WriteLine("/verbose shows each tool's output; /markdown switches answer formatting off/on.");
         Console.WriteLine();
 
         foreach (var turn in session.Record.Turns)
@@ -88,8 +95,14 @@ internal static class ChatConsole
                 StreamRenderer.WriteLine(toolLine, toolColor);
             }
 
-            var label = turn.Role == "user" ? "you" : session.Record.Agent;
-            Console.WriteLine($"{label}> {turn.Content}");
+            if (turn.Role == "user")
+            {
+                Console.WriteLine($"you> {turn.Content}");
+            }
+            else
+            {
+                StreamRenderer.PrintAnswer(session.Record.Agent, turn.Content, markdown: !Console.IsOutputRedirected);
+            }
             foreach (var attachment in turn.Attachments ?? [])
             {
                 var (attachLine, attachColor) = StreamRenderer.FormatAttachment(attachment);

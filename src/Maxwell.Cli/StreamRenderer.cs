@@ -1,6 +1,7 @@
 using Maxwell.Agents;
 using Maxwell.Agents.Attachments;
 using Maxwell.Agents.Models;
+using Maxwell.Cli.Markdown;
 
 namespace Maxwell.Cli;
 
@@ -39,6 +40,19 @@ internal sealed class StreamRenderer(string agentName)
 
     /// <summary>Also print the first part of each tool's result under its line (<c>/verbose</c> in the chat).</summary>
     public bool ShowToolOutput { get; set; }
+
+    /// <summary>
+    /// Render answers as formatted Markdown (<c>/markdown</c> in the chat toggles it). Off when output
+    /// is redirected: logs and pipes get the model's Markdown exactly as written.
+    /// </summary>
+    public bool RenderMarkdown { get; set; } = !Console.IsOutputRedirected;
+
+    // The answer being rendered, while in answer mode with RenderMarkdown on.
+    private MarkdownStreamWriter? _markdown;
+
+    // "building table… 3 rows" while the Markdown writer holds a table back.
+    private ActivityIndicator? _tableIndicator;
+    private int _tableRows;
 
     public void Handle(StreamEvent streamEvent)
     {
@@ -95,11 +109,26 @@ internal sealed class StreamRenderer(string agentName)
                     if (_mode != Mode.Answer)
                     {
                         EnsureLineStart();
-                        Write($"{agentName}> ", null);
+                        var label = $"{agentName}> ";
+                        Write(label, RenderMarkdown ? ConsoleColor.Cyan : null);
+                        Console.ResetColor();
                         _mode = Mode.Answer;
+                        _markdown = RenderMarkdown ? CreateMarkdownWriter(label.Length) : null;
+                        if (_markdown is not null)
+                        {
+                            _markdown.TablePending = OnTablePending;
+                        }
                     }
 
-                    Write(answer.Text, ConsoleColor.Cyan);
+                    if (_markdown is not null)
+                    {
+                        _markdown.Write(answer.Text);
+                        _atLineStart = _markdown.AtLineStart;
+                    }
+                    else
+                    {
+                        Write(answer.Text, ConsoleColor.Cyan);
+                    }
                 }
 
                 break;
@@ -181,6 +210,57 @@ internal sealed class StreamRenderer(string agentName)
     private static string ElapsedSuffix(TimeSpan elapsed) =>
         elapsed.TotalSeconds >= 1 ? $"  {ActivityIndicator.FormatDuration(elapsed)}" : string.Empty;
 
+    // Called by the Markdown writer (already under the console lock) while it holds a table back.
+    private void OnTablePending(int rows)
+    {
+        if (rows == 0)
+        {
+            _tableIndicator?.Clear();
+            _tableIndicator = null;
+            return;
+        }
+
+        // Rows so far minus the header and |---| lines = data rows.
+        _tableRows = Math.Max(0, rows - 2);
+        _tableIndicator ??= ActivityIndicator.Start(
+            _consoleLock,
+            _ => _tableRows > 0 ? $"building table… {_tableRows} row{(_tableRows == 1 ? "" : "s")}" : "building table…",
+            indent: "  ");
+    }
+
+    /// <summary>Prints a whole stored answer (resumed sessions) the same way a live one is drawn.</summary>
+    public static void PrintAnswer(string agentName, string content, bool markdown)
+    {
+        var label = $"{agentName}> ";
+        if (!markdown)
+        {
+            Console.WriteLine(label + content);
+            return;
+        }
+
+        Console.ForegroundColor = ConsoleColor.Cyan;
+        Console.Write(label);
+        Console.ResetColor();
+        var writer = CreateMarkdownWriter(label.Length);
+        writer.Write(content);
+        writer.Complete();
+    }
+
+    private static MarkdownStreamWriter CreateMarkdownWriter(int startColumn) =>
+        new(Console.Out, ConsoleWidth, ConsoleAnsi.IsSupported, startColumn);
+
+    private static int ConsoleWidth()
+    {
+        try
+        {
+            return Console.IsOutputRedirected ? 100 : Math.Max(20, Console.BufferWidth - 1);
+        }
+        catch (IOException)
+        {
+            return 100;
+        }
+    }
+
     /// <summary>The "[attach] ..." line for a loaded attachment (also used when replaying history).</summary>
     public static (string Line, ConsoleColor Color) FormatAttachment(AttachmentInfo attachment, TimeSpan? elapsed = null)
     {
@@ -227,6 +307,14 @@ internal sealed class StreamRenderer(string agentName)
 
     private void EnsureLineStart()
     {
+        if (_markdown is not null)
+        {
+            // Leaving the answer (tool call, reasoning, end of turn): write what it still holds back.
+            _markdown.Complete();
+            _markdown = null;
+            _atLineStart = true;
+        }
+
         if (!_atLineStart)
         {
             Console.ResetColor();

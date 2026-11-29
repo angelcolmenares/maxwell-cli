@@ -423,6 +423,18 @@ with output redirected (logs, CI) only the final lines are written, no spinner.
 Resuming a session replays its tool lines too: each assistant turn records its tool calls
 (name, summary, duration, outcome) in the session file.
 
+Answers are rendered as Markdown **while they stream in**, word by word: headings, bold /
+italic / `code` / ~~strike~~, bullet, numbered and task lists (long items wrap under their own
+text), quotes, links (`text (url)`), rules, ``` code blocks (verbatim, fences kept so a copied
+block is still valid Markdown) and tables (box-drawn, fitted to the terminal width; a table is
+drawn once its last row has arrived; until then a `building table… N rows` spinner shows
+where it will go). Characters meant literally stay as typed: `a*b`,
+`snake_case`, `__init__`, `array[0]`. Type `/markdown` to switch formatting off (e.g. to copy
+an answer's raw Markdown) and on again. Colours follow [NO_COLOR](https://no-color.org): with
+it set you keep the layout without colours; with output redirected the Markdown is written
+exactly as the model produced it. On the classic Windows console Maxwell switches on ANSI
+support itself; Windows Terminal and VS Code's terminal have it already.
+
 For code using `Maxwell.Agents` directly: `MaxwellSessionService.StreamAsync` yields
 `StreamEvent`s - `StreamChunk` (answer or reasoning text), `AttachmentsMissing`,
 `AttachmentLoading` / `AttachmentLoaded`, and `ToolCallStarted` / `ToolCallCompleted`, which
