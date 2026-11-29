@@ -21,4 +21,8 @@
     <ProjectReference Include="..\Maxwell.Agents\Maxwell.Agents.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Maxwell.Agents.Tests" />
+  </ItemGroup>
+
 </Project>

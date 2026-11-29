@@ -6,14 +6,16 @@ namespace Maxwell.Cli;
 
 internal static class ChatConsole
 {
-    public static async Task RunAsync(MaxwellSessionService service, ActiveSession session)
+    public static async Task RunAsync(MaxwellSessionService service, ActiveSession session, string workingRoot)
     {
         PrintBanner(session);
 
+        // Tab completes @file references relative to the working directory; Up/Down recall earlier prompts.
+        var editor = new LineEditor(workingRoot);
+
         while (true)
         {
-            Console.Write("you> ");
-            var input = Console.ReadLine();
+            var input = editor.ReadLine("you> ");
 
             if (input is null)
             {
@@ -117,7 +119,7 @@ internal static class ChatConsole
         {
             Console.WriteLine($"  branched from: {from}");
         }
-        Console.WriteLine("Type 'exit' to end the chat. Attach files with @path (or @\"path with spaces\").");
+        Console.WriteLine("Type 'exit' to end the chat. Attach files with @path (Tab completes, or @\"path with spaces\").");
         Console.WriteLine();
 
         foreach (var turn in session.Record.Turns)

@@ -415,6 +415,19 @@ you> summarize @docs/Q3-report.pdf and compare it with @"notes/meeting notes.doc
 you> refactor @src/Program.cs
 ```
 
+**Tab completes paths** after `@`, like a shell: `@sr` + Tab → `@src/`, Tab again lists
+what's inside; when several names match, the first Tab fills in the common part, the next
+one lists them, and further Tabs cycle through them (Shift+Tab goes back). Directories end
+in `/` so you can keep going; a completed file gets a trailing space; names with spaces
+switch to the `@"..."` form on their own. Hidden entries (`.git`, `.maxwell`, ...) only
+show once you type the leading dot.
+
+The prompt line also supports history (Up/Down), Left/Right, Home/End (or Ctrl+A/E),
+Ctrl+Left/Right to jump words, Ctrl+W or Ctrl+Backspace to delete a word, Ctrl+U/Ctrl+K to
+delete to the start/end of the line, Esc to clear it, and Ctrl+D on an empty line to exit.
+When input is piped (or the terminal isn't a real console, e.g. plain mintty) Maxwell falls
+back to a plain line read, without completion.
+
 Paths are relative to the working directory (absolute and `~/...` work too); quote paths
 with spaces as `@"..."`. An `@token` only counts if the file exists, so `@Maxwell`, e-mail
 addresses and decorators are left alone, and trailing punctuation (`@main.cs,`) is ignored.
