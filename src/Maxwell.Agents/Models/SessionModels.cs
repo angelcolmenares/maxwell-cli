@@ -87,6 +87,22 @@ public sealed class ChatTurnRecord
     /// converted text the model saw live in <see cref="SessionRecord.SerializedThread"/>.
     /// </summary>
     public List<AttachmentInfo>? Attachments { get; set; }
+
+    /// <summary>Tools the agent ran while producing this turn, in order (assistant turns only).</summary>
+    public List<ToolCallRecord>? ToolCalls { get; set; }
+}
+
+/// <summary>One tool call made during an assistant turn - enough to show "what did it do", not the full result.</summary>
+public sealed class ToolCallRecord
+{
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>One-line summary of the arguments (the command, the path, ...).</summary>
+    public string Summary { get; set; } = string.Empty;
+
+    public double DurationSeconds { get; set; }
+    public bool Succeeded { get; set; }
+    public string? Error { get; set; }
 }
 
 /// <summary>

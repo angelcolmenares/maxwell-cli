@@ -104,7 +104,7 @@ internal static class WorkConsole
 
     private sealed class ConsoleWorkObserver : IWorkObserver
     {
-        private bool _inReasoning;
+        private StreamRenderer? _renderer;
 
         public void OnTaskStarted(WorkItem task)
         {
@@ -112,42 +112,15 @@ internal static class WorkConsole
             Console.ForegroundColor = ConsoleColor.Yellow;
             Console.WriteLine($"▶ {task.Id} → {task.AssignedAgent}: {Shorten(task.Description, 100)}");
             Console.ResetColor();
-            Console.Write($"{task.AssignedAgent}> ");
-            _inReasoning = false;
+            _renderer = new StreamRenderer(task.AssignedAgent);
         }
 
-        public void OnChunk(WorkItem task, StreamChunk chunk)
-        {
-            if (chunk.IsReasoning)
-            {
-                if (!_inReasoning)
-                {
-                    Console.ForegroundColor = ConsoleColor.DarkGray;
-                    Console.Write("\n  (thinking) ");
-                    _inReasoning = true;
-                }
-
-                Console.ForegroundColor = ConsoleColor.DarkGray;
-                Console.Write(chunk.Text);
-                return;
-            }
-
-            if (_inReasoning)
-            {
-                Console.ResetColor();
-                Console.WriteLine();
-                Console.Write($"{task.AssignedAgent}> ");
-                _inReasoning = false;
-            }
-
-            Console.ForegroundColor = ConsoleColor.Cyan;
-            Console.Write(chunk.Text);
-        }
+        public void OnEvent(WorkItem task, StreamEvent streamEvent) => _renderer?.Handle(streamEvent);
 
         public void OnTaskFinished(WorkItem task)
         {
-            Console.ResetColor();
-            Console.WriteLine();
+            _renderer?.EndTurn();
+            _renderer = null;
             Console.ForegroundColor = ColorFor(task.Status);
             Console.WriteLine(task.Status == WorkItemStatus.Done ? $"✔ {task.Id} done" : $"✘ {task.Id} failed");
             Console.ResetColor();
