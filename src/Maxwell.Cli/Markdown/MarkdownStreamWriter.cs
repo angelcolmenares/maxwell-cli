@@ -700,8 +700,8 @@ internal sealed class MarkdownStreamWriter
 
     private void EmitSegments(List<Segment> segments)
     {
-        var length = segments.Sum(s => s.Text.Length);
-        if (length == 0)
+        var length = segments.Sum(s => TextWidth.Of(s.Text));
+        if (segments.Count == 0)
         {
             return; // a word that was only markers ("**") - it changed the style, nothing to print
         }
@@ -745,7 +745,7 @@ internal sealed class MarkdownStreamWriter
         }
 
         _output.Write(text);
-        _column += text.Length;
+        _column += TextWidth.Of(text);
     }
 
     private void EndLine()

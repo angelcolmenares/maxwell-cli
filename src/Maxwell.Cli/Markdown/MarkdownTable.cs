@@ -144,7 +144,9 @@ internal static partial class MarkdownTable
             .ToList();
 
     private static int Length(List<List<Segment>> words) =>
-        words.Count == 0 ? 0 : words.Sum(word => word.Sum(s => s.Text.Length)) + words.Count - 1;
+        words.Count == 0 ? 0 : words.Sum(Width) + words.Count - 1;
+
+    private static int Width(List<Segment> segments) => segments.Sum(s => TextWidth.Of(s.Text));
 
     private static List<Segment> Border(char left, char middle, char right, int[] widths)
     {
@@ -169,7 +171,7 @@ internal static partial class MarkdownTable
             {
                 line.Add(new Segment(column == 0 ? "│ " : " │ ", TextStyle.Muted));
                 var content = lineIndex < wrapped[column].Count ? wrapped[column][lineIndex] : [];
-                var padding = widths[column] - content.Sum(s => s.Text.Length);
+                var padding = Math.Max(0, widths[column] - Width(content));
                 var (left, right) = alignments[column] switch
                 {
                     Alignment.Right => (padding, 0),
@@ -195,7 +197,7 @@ internal static partial class MarkdownTable
 
         foreach (var word in words)
         {
-            var length = word.Sum(s => s.Text.Length);
+            var length = Width(word);
             if (used > 0 && used + 1 + length > width)
             {
                 lines.Add([]);
@@ -211,13 +213,26 @@ internal static partial class MarkdownTable
             foreach (var segment in word)
             {
                 var text = segment.Text;
-                while (used + text.Length > width)
+                while (used + TextWidth.Of(text) > width)
                 {
-                    var fits = width - used;
-                    if (fits > 0)
+                    // Split a too-long word between whole characters (never inside an emoji).
+                    var (head, tail) = TextWidth.Split(text, width - used);
+                    if (used > 0 && TextWidth.Of(head) > width - used)
                     {
-                        lines[^1].Add(segment with { Text = text[..fits] });
-                        text = text[fits..];
+                        head = string.Empty; // not even one character fits here: start a new line
+                        tail = text;
+                    }
+
+                    if (head.Length > 0)
+                    {
+                        lines[^1].Add(segment with { Text = head });
+                        used += TextWidth.Of(head);
+                    }
+
+                    text = tail;
+                    if (text.Length == 0)
+                    {
+                        break; // a single character wider than the column: it overflows, nothing left
                     }
 
                     lines.Add([]);
@@ -227,7 +242,7 @@ internal static partial class MarkdownTable
                 if (text.Length > 0)
                 {
                     lines[^1].Add(segment with { Text = text });
-                    used += text.Length;
+                    used += TextWidth.Of(text);
                 }
             }
         }

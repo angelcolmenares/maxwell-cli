@@ -71,7 +71,7 @@ internal sealed class ActivityIndicator
             Console.ForegroundColor = color;
             Console.Write(Fit(finalLine));
             Console.ResetColor();
-            Clear(Fit(finalLine).Length);
+            Clear(Markdown.TextWidth.Of(Fit(finalLine)));
             Console.WriteLine();
         }
     }
@@ -122,7 +122,7 @@ internal sealed class ActivityIndicator
             Console.ForegroundColor = ConsoleColor.DarkGray;
             Console.Write(line);
             Console.ResetColor();
-            Clear(line.Length);
+            Clear(Markdown.TextWidth.Of(line));
         }
         catch (IOException)
         {
@@ -154,7 +154,7 @@ internal sealed class ActivityIndicator
             width = 120;
         }
 
-        return line.Length <= width ? line : line[..(width - 1)] + "…";
+        return Markdown.TextWidth.Of(line) <= width ? line : Markdown.TextWidth.Split(line, width - 1).Head + "…";
     }
 
     public static string FormatDuration(TimeSpan elapsed) => elapsed.TotalSeconds switch
