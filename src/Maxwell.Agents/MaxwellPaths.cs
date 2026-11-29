@@ -10,6 +10,8 @@ namespace Maxwell.Agents;
 ///     agents.json
 ///     skills/{AgentName}/
 ///     instructions/{AgentName}.md
+///     scripts/                     (libraries: runnable scripts with frontmatter)
+///     trusted-libraries.json       (project libraries the user approved)
 ///     projects/{ProjectId}/
 ///         sessions.json
 ///         tasks.json
@@ -19,6 +21,7 @@ namespace Maxwell.Agents;
 ///     project.json
 ///     skills/{AgentName}/          (optional overrides, merged on top of Home)
 ///     instructions/{AgentName}.md  (optional overrides, replace the Home version)
+///     scripts/                     (project libraries; override Home ones with the same name)
 /// </summary>
 public sealed class MaxwellPaths
 {
@@ -47,6 +50,13 @@ public sealed class MaxwellPaths
     /// equivalent (unlike skills/instructions) - plugins are host-wide, not per-project.
     /// </summary>
     public string PluginsDir => Path.Combine(HomeMaxwellDir, "plugins");
+
+    /// <summary>Libraries - see <see cref="Libraries.LibraryCatalog"/>.</summary>
+    public string HomeScriptsDir => Path.Combine(HomeMaxwellDir, "scripts");
+    public string WorkingScriptsDir => Path.Combine(WorkingMaxwellDir, "scripts");
+
+    /// <summary>Which project libraries the user approved - see <see cref="Libraries.LibraryTrustStore"/>.</summary>
+    public string TrustedLibrariesFile => Path.Combine(HomeMaxwellDir, "trusted-libraries.json");
 
     public string WorkingProjectFile => Path.Combine(WorkingMaxwellDir, "project.json");
     public string WorkingSkillsDir => Path.Combine(WorkingMaxwellDir, "skills");

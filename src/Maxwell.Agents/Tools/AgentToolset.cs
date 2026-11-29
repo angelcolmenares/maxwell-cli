@@ -50,6 +50,13 @@ public static class AgentToolset
         ];
     }
 
+    /// <summary>get_library and run_library for the libraries in <paramref name="tools"/>' catalog.</summary>
+    public static IReadOnlyList<AITool> CreateLibraryTools(Libraries.LibraryTools tools) =>
+    [
+        AIFunctionFactory.Create(tools.GetLibrary, name: "get_library"),
+        AIFunctionFactory.Create(tools.RunLibrary, name: "run_library"),
+    ];
+
     /// <summary>
     /// read/edit/write/validate_skill, all rooted at <paramref name="skillsRootDirectory"/>
     /// (normally {HomeDirectory}/.maxwell/skills/) instead of the working directory,

@@ -25,6 +25,9 @@ try
         case CliCommand.Tasks:
             return WorkConsole.ListTasks(service);
 
+        case CliCommand.Libraries:
+            return LibrariesConsole.Run(service, options.TrustLibrary);
+
         default:
             var session = await service.ResolveAsync(new SessionResolutionRequest
             {

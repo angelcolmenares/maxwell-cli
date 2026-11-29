@@ -5,6 +5,7 @@ public enum CliCommand
     Chat,
     Work,
     Tasks,
+    Libraries,
 }
 
 /// <summary>
@@ -15,6 +16,7 @@ public enum CliCommand
 ///   maxwell-cli --agent MyAgent
 ///   maxwell-cli work [--agent MyAgent] [--max-tasks 20]
 ///   maxwell-cli tasks
+///   maxwell-cli libraries [trust &lt;name&gt;]
 /// </summary>
 public sealed class CliOptions
 {
@@ -24,6 +26,9 @@ public sealed class CliOptions
     public string? SessionId { get; private init; }
     public string? AgentName { get; private init; }
     public int MaxTasks { get; private init; } = DefaultMaxTasks;
+
+    /// <summary>For <c>libraries trust &lt;name&gt;</c>: the library to approve; null = just list them.</summary>
+    public string? TrustLibrary { get; private init; }
 
     public static CliOptions Parse(string[] args)
     {
@@ -36,6 +41,7 @@ public sealed class CliOptions
             {
                 "work" => CliCommand.Work,
                 "tasks" => CliCommand.Tasks,
+                "libraries" => CliCommand.Libraries,
                 _ => throw new ArgumentException($"Unknown command '{args[0]}'. Run with --help for usage."),
             };
             start = 1;
@@ -44,6 +50,19 @@ public sealed class CliOptions
         string? sessionId = null;
         string? agentName = null;
         int? maxTasks = null;
+        string? trustLibrary = null;
+
+        // "libraries trust <name>"
+        if (command == CliCommand.Libraries && start < args.Length && args[start] == "trust")
+        {
+            if (start + 1 >= args.Length || args[start + 1].StartsWith('-'))
+            {
+                throw new ArgumentException("Usage: maxwell-cli libraries trust <name>");
+            }
+
+            trustLibrary = args[start + 1];
+            start += 2;
+        }
 
         for (var i = start; i < args.Length; i++)
         {
@@ -91,9 +110,9 @@ public sealed class CliOptions
             throw new ArgumentException("--max-tasks only applies to 'work'.");
         }
 
-        if (command == CliCommand.Tasks && agentName is not null)
+        if (command is (CliCommand.Tasks or CliCommand.Libraries) && agentName is not null)
         {
-            throw new ArgumentException("'tasks' doesn't take --agent.");
+            throw new ArgumentException($"'{args[0]}' doesn't take --agent.");
         }
 
         return new CliOptions
@@ -102,6 +121,7 @@ public sealed class CliOptions
             SessionId = sessionId,
             AgentName = agentName,
             MaxTasks = maxTasks ?? DefaultMaxTasks,
+            TrustLibrary = trustLibrary,
         };
     }
 
@@ -122,6 +142,7 @@ public sealed class CliOptions
             Usage: maxwell-cli [--session <id>] [--agent <name>]
                    maxwell-cli work [--agent <name>] [--max-tasks <n>]
                    maxwell-cli tasks
+                   maxwell-cli libraries [trust <name>]
 
               (no args)                      Start a new session with the default agent (Maxwell).
               --session <id>                 Continue session <id> with the agent it was created with.
@@ -136,6 +157,11 @@ public sealed class CliOptions
               work --max-tasks <n>           Stop after <n> tasks (default 20) - a guard against agents
                                               creating tasks for each other forever.
               tasks                          List this project's task board.
+              libraries                      List the libraries (scripts in ~/.maxwell/scripts and
+                                              ./.maxwell/scripts), whether project ones are approved,
+                                              and any script that couldn't be read.
+              libraries trust <name>         Approve a project library so agents can run it without
+                                              asking - needed for 'work', which can't ask.
             """);
     }
 }

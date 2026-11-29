@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading.Channels;
 using Maxwell.Agents.Attachments;
 using Maxwell.Agents.Hooks;
+using Maxwell.Agents.Libraries;
 using Maxwell.Agents.Models;
 using Maxwell.Agents.Plugins;
 using Maxwell.Agents.Providers;
@@ -76,6 +77,18 @@ public sealed class MaxwellSessionService
     private readonly SkillLoader _skillLoader = new();
 
     private readonly AgentProviderRegistry _providers = new();
+
+    /// <summary>
+    /// Asks the user before a project library runs for the first time. The chat sets one; when it's
+    /// null (e.g. unattended <c>maxwell-cli work</c>), unapproved project libraries are refused.
+    /// </summary>
+    public ILibraryApprover? LibraryApprover { get; set; }
+
+    /// <summary>Approved project libraries ({Home}/.maxwell/trusted-libraries.json).</summary>
+    public LibraryTrustStore LibraryTrust => new(_paths.TrustedLibrariesFile);
+
+    /// <summary>The libraries in {Home,Working}/.maxwell/scripts/, read from disk now.</summary>
+    public LibraryCatalog LoadLibraries() => LibraryCatalog.Load(_paths);
 
     /// <summary>The one hook pipeline for the process; populated by plugins' <see cref="IMaxwellPlugin.ConfigureHooks"/>.</summary>
     private readonly HookPipeline _hooks = new();
@@ -187,6 +200,18 @@ public sealed class MaxwellSessionService
         IReadOnlyList<AITool> discoverableTools = [.. taskBoardTools, .. _pluginTools];
 
         List<AITool> coreTools = [.. builtInTools, .. skillTools];
+
+        // Libraries: scripts in {Home,Working}/.maxwell/scripts/, for agents that work on the project.
+        if (profile == AgentToolProfile.Filesystem && (agentConfig.Libraries ?? true))
+        {
+            var libraries = LoadLibraries();
+            if (libraries.BuildInstructionsSection() is { } librarySection)
+            {
+                instructions = $"{instructions}\n\n{librarySection}";
+                var libraryTools = new LibraryTools(libraries, _paths.WorkingRoot, LibraryTrust, () => LibraryApprover);
+                coreTools.AddRange(AgentToolset.CreateLibraryTools(libraryTools));
+            }
+        }
         List<AIFunction> catalogTools = [];
 
         if (agentConfig.ToolDiscovery ?? true)

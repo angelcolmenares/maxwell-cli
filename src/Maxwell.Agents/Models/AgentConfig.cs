@@ -51,4 +51,11 @@ public sealed class AgentConfig
     /// a warning instead of the request failing.
     /// </summary>
     public bool? SupportsImages { get; set; }
+
+    /// <summary>
+    /// Whether this agent gets the libraries in {Home,Working}/.maxwell/scripts/ (catalog in its
+    /// instructions plus get_library/run_library). Defaults to true when omitted; only agents with
+    /// the default Filesystem tool profile get them.
+    /// </summary>
+    public bool? Libraries { get; set; }
 }

@@ -34,6 +34,7 @@ internal sealed class StreamRenderer(string agentName)
     private bool _atLineStart = true;
     private ActivityIndicator? _activity;
     private string? _activityCallId;
+    private Func<TimeSpan, string>? _activityMessage;
 
     // The running tool's argument summary, kept for its final "✓ name  summary  1.2s" line.
     private string _toolSummary = string.Empty;
@@ -186,7 +187,34 @@ internal sealed class StreamRenderer(string agentName)
         }
 
         _activityCallId = callId;
+        _activityMessage = message;
         _activity = ActivityIndicator.Start(_consoleLock, message, indent: "  ");
+    }
+
+    /// <summary>
+    /// Runs a console interaction (a y/n question) in the middle of a turn: the running tool's
+    /// spinner line is cleared first and started again afterwards, and nothing else draws meanwhile.
+    /// Called from the tool's own thread while the turn waits for it.
+    /// </summary>
+    public T Interrupt<T>(Func<T> interaction)
+    {
+        lock (_consoleLock)
+        {
+            var running = _activity;
+            running?.Clear();
+
+            try
+            {
+                return interaction();
+            }
+            finally
+            {
+                if (running is not null && _activityMessage is { } message)
+                {
+                    _activity = ActivityIndicator.Start(_consoleLock, message, indent: "  ");
+                }
+            }
+        }
     }
 
     private void StopActivity(string? callId, string finalLine, ConsoleColor color)
