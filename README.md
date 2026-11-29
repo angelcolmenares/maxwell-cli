@@ -420,7 +420,9 @@ what's inside; when several names match, the first Tab fills in the common part,
 one lists them, and further Tabs cycle through them (Shift+Tab goes back). Directories end
 in `/` so you can keep going; a completed file gets a trailing space; names with spaces
 switch to the `@"..."` form on their own. Hidden entries (`.git`, `.maxwell`, ...) only
-show once you type the leading dot.
+show once you type the leading dot. Matching is smart-case: names that start with exactly
+what you typed win (`@Read` offers `Readme.md`, not `README.md`), and only if nothing
+matches exactly does it ignore case (`@readme` → `README.md`).
 
 The prompt line also supports history (Up/Down), Left/Right, Home/End (or Ctrl+A/E),
 Ctrl+Left/Right to jump words, Ctrl+W or Ctrl+Backspace to delete a word, Ctrl+U/Ctrl+K to

@@ -80,7 +80,12 @@ public sealed class PathCompletion
 ///
 /// Rules: the @ must start a word (start of line, after whitespace or an opening bracket), as in
 /// the parser; paths resolve relative to the working directory, absolute, or <c>~/</c>; hidden
-/// entries (".git", ".maxwell", ...) only show once you type the leading dot; matching ignores case.
+/// entries (".git", ".maxwell", ...) only show once you type the leading dot.
+///
+/// Matching is smart-case (like bash's completion-ignore-case / zsh's matcher-list): names that
+/// start with exactly what was typed win; only when there are none does it fall back to a
+/// case-insensitive match. So on Linux "@Read" offers "Readme.md" but not "README.md" when both
+/// exist, while "@readme" still finds "README.md" when nothing starts with "readme".
 /// </summary>
 public static class AttachmentPathCompleter
 {
@@ -190,10 +195,12 @@ public static class AttachmentPathCompleter
         }
     }
 
+    /// <summary>Entries starting with <paramref name="namePrefix"/>: the exact-case ones if any, else all case-insensitive ones.</summary>
     private static List<PathCandidate> ListCandidates(string directory, string namePrefix)
     {
         var showHidden = namePrefix.StartsWith('.');
         var results = new List<PathCandidate>();
+        var exact = new List<PathCandidate>();
 
         try
         {
@@ -210,7 +217,13 @@ public static class AttachmentPathCompleter
                     continue;
                 }
 
-                results.Add(new PathCandidate(name, entry is DirectoryInfo));
+                var candidate = new PathCandidate(name, entry is DirectoryInfo);
+                results.Add(candidate);
+                if (name.StartsWith(namePrefix, StringComparison.Ordinal))
+                {
+                    exact.Add(candidate);
+                }
+
                 if (results.Count >= MaxCandidates)
                 {
                     break;
@@ -222,10 +235,11 @@ public static class AttachmentPathCompleter
             // Unreadable directory - no completions.
         }
 
-        results.Sort((a, b) => a.IsDirectory != b.IsDirectory
+        var chosen = exact.Count > 0 ? exact : results;
+        chosen.Sort((a, b) => a.IsDirectory != b.IsDirectory
             ? (a.IsDirectory ? -1 : 1)
-            : StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
-        return results;
+            : CompareNames(a.Name, b.Name));
+        return chosen;
     }
 
     private static bool IsHiddenOnWindows(FileSystemInfo entry)
@@ -240,6 +254,19 @@ public static class AttachmentPathCompleter
         }
     }
 
+    // Case-insensitive order, with an ordinal tie-break so "README.md" / "Readme.md" sort deterministically.
+    private static int CompareNames(string a, string b)
+    {
+        var byName = StringComparer.OrdinalIgnoreCase.Compare(a, b);
+        return byName != 0 ? byName : StringComparer.Ordinal.Compare(a, b);
+    }
+
+    /// <summary>
+    /// Longest prefix every candidate shares exactly (ordinal), so the text Tab inserts is a real
+    /// prefix of all of them on a case-sensitive file system. It can still replace the typed casing
+    /// ("@readme" with README.md + README.txt → "@README."), but if the candidates disagree on case
+    /// within what was typed (Readme.md + README.txt), Tab doesn't extend and lists them instead.
+    /// </summary>
     private static string LongestCommonPrefix(IReadOnlyList<PathCandidate> candidates, string typed)
     {
         var first = candidates[0].Name;
@@ -248,7 +275,7 @@ public static class AttachmentPathCompleter
         {
             var max = Math.Min(length, candidate.Name.Length);
             var i = 0;
-            while (i < max && char.ToUpperInvariant(first[i]) == char.ToUpperInvariant(candidate.Name[i]))
+            while (i < max && first[i] == candidate.Name[i])
             {
                 i++;
             }
@@ -256,7 +283,6 @@ public static class AttachmentPathCompleter
             length = i;
         }
 
-        // Never shorter than what was typed (e.g. "readme" vs "README.md" / "Readme.txt" share "Readme" case-insensitively).
         return length >= typed.Length ? first[..length] : typed;
     }
 }

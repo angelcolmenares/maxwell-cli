@@ -18,6 +18,13 @@ public sealed class AttachmentPathCompletionTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "report-q4.pdf"), "");
         File.WriteAllText(Path.Combine(_root, "my docs", "plan final.docx"), "");
         File.WriteAllText(Path.Combine(_root, "src", "Maxwell.Cli", "Program.cs"), "");
+
+        // Smart-case fixtures: names that differ in case but can coexist on any file system.
+        Directory.CreateDirectory(Path.Combine(_root, "case"));
+        foreach (var name in new[] { "Notes.md", "notes.txt", "Draft-a.md", "DRAFT-b.md", "CHANGELOG.md", "CHANGELOG.txt" })
+        {
+            File.WriteAllText(Path.Combine(_root, "case", name), "");
+        }
     }
 
     public void Dispose()
@@ -35,10 +42,57 @@ public sealed class AttachmentPathCompletionTests : IDisposable
     }
 
     [Fact]
-    public void Matching_ignores_case_and_uses_the_casing_on_disk()
+    public void Falls_back_to_ignoring_case_and_uses_the_casing_on_disk()
     {
         var completion = Complete("@readme");
         Assert.Equal("@README.md ", completion!.RenderCommonPrefix());
+    }
+
+    [Fact]
+    public void Smart_case_prefers_names_that_match_the_typed_case_exactly()
+    {
+        // Exact-case matches win, like bash on Linux...
+        Assert.Equal("@case/Notes.md ", Complete("@case/Not")!.RenderCommonPrefix());
+        Assert.Equal("@case/notes.txt ", Complete("@case/not")!.RenderCommonPrefix());
+
+        // ...and only when nothing matches exactly does it fall back to ignoring case.
+        var fallback = Complete("@case/NOT")!;
+        Assert.Equal(new[] { "Notes.md", "notes.txt" }, fallback.Candidates.Select(c => c.Name).ToArray());
+    }
+
+    [Fact]
+    public void Case_insensitive_fallback_only_extends_what_all_candidates_share_exactly()
+    {
+        // Both start with "CHANGELOG." on disk: the typed casing is replaced by the real one.
+        Assert.Equal("@case/CHANGELOG.", Complete("@case/changelog")!.RenderCommonPrefix());
+
+        // "Draft-a.md" and "DRAFT-b.md" disagree on case: no half-right "@case/Draft-" prefix,
+        // Tab lists them instead and cycling inserts each full name.
+        var completion = Complete("@case/draft")!;
+        Assert.False(completion.CanExtend);
+        Assert.Equal(new[] { "Draft-a.md", "DRAFT-b.md" }, completion.Candidates.Select(c => c.Name).ToArray());
+        Assert.Equal("@case/DRAFT-b.md ", completion.Render(completion.Candidates[1]));
+    }
+
+    [Fact]
+    public void Files_that_differ_only_in_case_are_told_apart_on_case_sensitive_file_systems()
+    {
+        var dir = Path.Combine(_root, "linux");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "Readme.md"), "");
+        File.WriteAllText(Path.Combine(dir, "README.md"), "");
+        if (Directory.GetFiles(dir).Length < 2)
+        {
+            return; // Windows / default macOS: the second write hit the same file - nothing to test.
+        }
+
+        Assert.Equal("@linux/Readme.md ", Complete("@linux/Read")!.RenderCommonPrefix());
+        Assert.Equal("@linux/README.md ", Complete("@linux/READ")!.RenderCommonPrefix());
+
+        // No exact match: both offered, and Tab doesn't invent a prefix that only one of them has.
+        var both = Complete("@linux/readme")!;
+        Assert.Equal(2, both.Candidates.Count);
+        Assert.False(both.CanExtend);
     }
 
     [Fact]
@@ -69,7 +123,7 @@ public sealed class AttachmentPathCompletionTests : IDisposable
     public void Lists_directories_first_and_hides_dot_entries()
     {
         var names = Complete("@")!.Candidates.Select(c => c.DisplayName).ToArray();
-        Assert.Equal(new[] { "my docs/", "src/", "README.md", "report-q3.pdf", "report-q4.pdf" }, names);
+        Assert.Equal(new[] { "case/", "my docs/", "src/", "README.md", "report-q3.pdf", "report-q4.pdf" }, names);
         Assert.Contains(Complete("@.")!.Candidates, c => c.Name == ".git");
     }
 
