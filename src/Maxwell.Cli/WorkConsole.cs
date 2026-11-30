@@ -19,6 +19,13 @@ internal static class WorkConsole
         };
         Console.CancelKeyPress += onCancel;
 
+        // Unattended: nobody can answer a permission question, so only what the rules allow runs.
+        StreamRenderer.WriteLine(
+            options.AllowAll
+                ? "permissions: --allow-all - bash/write/edit run without allow rules (deny rules still apply)"
+                : "permissions: bash/write/edit run only where your allow rules permit (or use --allow-all)",
+            ConsoleColor.DarkGray);
+
         try
         {
             var runner = new WorkRunner(service);

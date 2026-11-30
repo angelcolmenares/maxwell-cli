@@ -13,7 +13,7 @@ catch (ArgumentException ex)
 
 // HomeDirectory = the user's home; WorkingDirectory = wherever maxwell-cli was launched from.
 var paths = new MaxwellPaths();
-var service = new MaxwellSessionService(paths);
+var service = new MaxwellSessionService(paths) { AllowAllTools = options.AllowAll };
 
 try
 {

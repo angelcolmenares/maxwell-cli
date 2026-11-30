@@ -30,6 +30,9 @@ public sealed class CliOptions
     /// <summary>For <c>libraries trust &lt;name&gt;</c>: the library to approve; null = just list them.</summary>
     public string? TrustLibrary { get; private init; }
 
+    /// <summary><c>--allow-all</c>: bash/write/edit run without asking (deny rules still apply).</summary>
+    public bool AllowAll { get; private init; }
+
     public static CliOptions Parse(string[] args)
     {
         var command = CliCommand.Chat;
@@ -51,6 +54,7 @@ public sealed class CliOptions
         string? agentName = null;
         int? maxTasks = null;
         string? trustLibrary = null;
+        var allowAll = false;
 
         // "libraries trust <name>"
         if (command == CliCommand.Libraries && start < args.Length && args[start] == "trust")
@@ -89,6 +93,10 @@ public sealed class CliOptions
                     maxTasks = parsed;
                     break;
 
+                case "--allow-all":
+                    allowAll = true;
+                    break;
+
                 case "--help":
                 case "-h":
                     PrintUsage();
@@ -110,6 +118,11 @@ public sealed class CliOptions
             throw new ArgumentException("--max-tasks only applies to 'work'.");
         }
 
+        if (command is (CliCommand.Tasks or CliCommand.Libraries) && allowAll)
+        {
+            throw new ArgumentException("--allow-all only applies to chat and 'work'.");
+        }
+
         if (command is (CliCommand.Tasks or CliCommand.Libraries) && agentName is not null)
         {
             throw new ArgumentException($"'{args[0]}' doesn't take --agent.");
@@ -122,6 +135,7 @@ public sealed class CliOptions
             AgentName = agentName,
             MaxTasks = maxTasks ?? DefaultMaxTasks,
             TrustLibrary = trustLibrary,
+            AllowAll = allowAll,
         };
     }
 
@@ -139,8 +153,8 @@ public sealed class CliOptions
     public static void PrintUsage()
     {
         Console.WriteLine("""
-            Usage: maxwell-cli [--session <id>] [--agent <name>]
-                   maxwell-cli work [--agent <name>] [--max-tasks <n>]
+            Usage: maxwell-cli [--session <id>] [--agent <name>] [--allow-all]
+                   maxwell-cli work [--agent <name>] [--max-tasks <n>] [--allow-all]
                    maxwell-cli tasks
                    maxwell-cli libraries [trust <name>]
 
@@ -149,6 +163,8 @@ public sealed class CliOptions
               --session <id> --agent <name>  Continue session <id> if <name> matches its agent, otherwise
                                               branch a new session from it using <name>.
               --agent <name>                 Start a new session with agent <name>.
+              --allow-all                    Let bash/write/edit run without asking (chat) or without
+                                              allow rules (work). Deny rules still apply.
 
               work                           Run this project's pending tasks unattended, oldest first,
                                               one fresh session per task, then print a summary.

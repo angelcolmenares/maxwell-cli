@@ -17,6 +17,9 @@ internal static class ChatConsole
         // Project libraries need the user's OK the first time they run; the chat can ask.
         service.LibraryApprover = new ConsoleLibraryApprover(renderer);
 
+        // bash/write/edit calls the permission rules don't settle are asked here.
+        service.PermissionPrompt = new ConsolePermissionPrompt(renderer);
+
         while (true)
         {
             var input = editor.ReadLine("you> ");
@@ -35,6 +38,12 @@ internal static class ChatConsole
 
             if (trimmed.Length == 0)
             {
+                continue;
+            }
+
+            if (trimmed.StartsWith("/permissions", StringComparison.OrdinalIgnoreCase))
+            {
+                PermissionsCommand(session, trimmed["/permissions".Length..].Trim());
                 continue;
             }
 
@@ -63,6 +72,62 @@ internal static class ChatConsole
 
         Console.WriteLine();
         Console.WriteLine($"Saved. Resume with: maxwell-cli --session {session.Record.SessionId}");
+    }
+
+    /// <summary><c>/permissions</c> shows the rules in effect; <c>/permissions off|on</c> stops/resumes asking for this session.</summary>
+    private static void PermissionsCommand(ActiveSession session, string argument)
+    {
+        var policy = session.Permissions;
+        switch (argument.ToLowerInvariant())
+        {
+            case "off":
+                policy.AllowAll = true;
+                StreamRenderer.WriteLine("  bash/write/edit will run without asking for the rest of this session (deny rules still apply).", ConsoleColor.Yellow);
+                return;
+
+            case "on":
+                policy.AllowAll = false;
+                policy.AcceptEdits = false;
+                StreamRenderer.WriteLine("  asking again before bash/write/edit that your rules don't allow.", ConsoleColor.DarkGray);
+                return;
+
+            case "":
+                break;
+
+            default:
+                StreamRenderer.WriteLine("  usage: /permissions [on|off]", ConsoleColor.Yellow);
+                return;
+        }
+
+        var mode = policy.AllowAll ? "off - nothing is asked (deny rules still apply)"
+            : policy.AcceptEdits ? "on - edits inside the project accepted for this session"
+            : "on";
+        StreamRenderer.WriteLine($"  asking: {mode}", null);
+        StreamRenderer.WriteLine("  always allowed: read-only commands (ls, cat, grep, git status/log/diff, ...)", ConsoleColor.DarkGray);
+        foreach (var rule in policy.AllowRules)
+        {
+            StreamRenderer.WriteLine($"  allow  {rule.Text}", ConsoleColor.Green);
+        }
+
+        foreach (var rule in policy.DenyRules)
+        {
+            StreamRenderer.WriteLine($"  deny   {rule.Text}", ConsoleColor.Red);
+        }
+
+        foreach (var ignored in policy.IgnoredProjectAllowRules)
+        {
+            StreamRenderer.WriteLine($"  ignored {ignored} (allow rules in the project's .maxwell/permissions.json don't count)", ConsoleColor.Yellow);
+        }
+
+        foreach (var problem in policy.Problems)
+        {
+            StreamRenderer.WriteLine($"  ✗ {problem}", ConsoleColor.Yellow);
+        }
+
+        if (policy.UserProjectFile is { } file)
+        {
+            StreamRenderer.WriteLine($"  \"[a] always\" saves to {file}", ConsoleColor.DarkGray);
+        }
     }
 
     /// <summary>exit, quit, :q, /exit, /quit, /q - any case.</summary>
@@ -145,6 +210,9 @@ internal static class ChatConsole
         Console.WriteLine("Type /exit (or /quit, /q, exit) to end the chat - or Ctrl+C on an empty prompt.");
         Console.WriteLine("Esc or Ctrl+C stops the agent mid-answer. Attach files with @path (Tab completes, or @\"path with spaces\").");
         Console.WriteLine("/verbose shows each tool's output; /markdown switches answer formatting off/on.");
+        Console.WriteLine(session.Permissions.AllowAll
+            ? "Permissions: off (--allow-all) - bash/write/edit run without asking."
+            : "bash/write/edit ask first unless your rules allow them; /permissions shows them.");
         Console.WriteLine();
 
         foreach (var turn in session.Record.Turns)
