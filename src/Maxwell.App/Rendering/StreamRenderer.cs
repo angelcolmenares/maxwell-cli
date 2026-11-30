@@ -1,9 +1,9 @@
 using Maxwell.Agents;
 using Maxwell.Agents.Attachments;
 using Maxwell.Agents.Models;
-using Maxwell.Cli.Markdown;
+using Maxwell.App.Rendering.Markdown;
 
-namespace Maxwell.Cli;
+namespace Maxwell.App.Rendering;
 
 /// <summary>
 /// Draws one agent turn's <see cref="StreamEvent"/>s on the console - shared by the chat and

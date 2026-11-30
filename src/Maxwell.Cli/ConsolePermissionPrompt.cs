@@ -1,5 +1,6 @@
 using Maxwell.Agents.Permissions;
 using Maxwell.Agents.Tools;
+using Maxwell.App.Rendering;
 
 namespace Maxwell.Cli;
 

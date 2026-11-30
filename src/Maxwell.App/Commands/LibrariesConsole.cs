@@ -1,7 +1,9 @@
 using Maxwell.Agents;
 using Maxwell.Agents.Libraries;
 
-namespace Maxwell.Cli;
+using Maxwell.App.Rendering;
+
+namespace Maxwell.App.Commands;
 
 /// <summary><c>maxwell-cli libraries</c> and <c>maxwell-cli libraries trust &lt;name&gt;</c>.</summary>
 internal static class LibrariesConsole

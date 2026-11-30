@@ -15,10 +15,13 @@
     <ToolCommandName>maxwell-cli</ToolCommandName>
     <PackageOutputPath>./nupkg</PackageOutputPath>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Invariant culture: System.CommandLine's messages are always English, so skip its translations. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Maxwell.Agents\Maxwell.Agents.csproj" />
+    <ProjectReference Include="..\Maxwell.App\Maxwell.App.csproj" />
   </ItemGroup>
 
   <ItemGroup>

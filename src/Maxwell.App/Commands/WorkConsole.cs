@@ -2,13 +2,15 @@ using Maxwell.Agents;
 using Maxwell.Agents.Models;
 using Maxwell.Agents.Work;
 
-namespace Maxwell.Cli;
+using Maxwell.App.Rendering;
+
+namespace Maxwell.App.Commands;
 
 /// <summary>`maxwell-cli work` and `maxwell-cli tasks`.</summary>
 internal static class WorkConsole
 {
     /// <returns>0 if every task that ran succeeded (or there was nothing to do); 1 if any failed or the run was canceled.</returns>
-    public static async Task<int> RunWorkAsync(MaxwellSessionService service, CliOptions options)
+    public static async Task<int> RunWorkAsync(MaxwellSessionService service, MaxwellOptions options)
     {
         using var cts = new CancellationTokenSource();
         ConsoleCancelEventHandler onCancel = (_, e) =>

@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Maxwell.Cli.Markdown;
+namespace Maxwell.App.Rendering.Markdown;
 
 /// <summary>
 /// Renders a GitHub-style pipe table with box-drawing borders, fitted to the terminal width:

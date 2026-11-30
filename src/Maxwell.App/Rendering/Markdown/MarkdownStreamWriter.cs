@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Maxwell.Cli.Markdown;
+namespace Maxwell.App.Rendering.Markdown;
 
 /// <summary>
 /// Renders Markdown to a terminal <i>while it streams in</i>, chunk by chunk, so a slow local model

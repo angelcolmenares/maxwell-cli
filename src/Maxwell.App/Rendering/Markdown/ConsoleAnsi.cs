@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Maxwell.Cli.Markdown;
+namespace Maxwell.App.Rendering.Markdown;
 
 /// <summary>Whether the console understands ANSI escape sequences (colours, bold, italic, underline).</summary>
 internal static class ConsoleAnsi

@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Maxwell.Cli.Markdown;
+namespace Maxwell.App.Rendering.Markdown;
 
 /// <summary>How a piece of rendered Markdown looks. Combined as flags: <c>Bold | Link</c>, ...</summary>
 [Flags]

@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace Maxwell.Cli;
+namespace Maxwell.App.Rendering;
 
 /// <summary>
 /// A single console line that shows something is in progress - a spinner plus a message that can

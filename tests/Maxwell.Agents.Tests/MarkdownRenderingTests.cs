@@ -1,4 +1,4 @@
-using Maxwell.Cli.Markdown;
+using Maxwell.App.Rendering.Markdown;
 
 namespace Maxwell.Agents.Tests;
 
