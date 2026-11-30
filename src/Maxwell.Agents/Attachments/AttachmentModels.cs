@@ -9,7 +9,11 @@ public enum AttachmentKind
     /// <summary>A plain-text file (source code, Markdown, JSON, CSV, ...) inlined as-is.</summary>
     Text,
 
-    /// <summary>A binary document (PDF, DOCX, PPTX, XLSX, ...) converted to Markdown with markitdown, then inlined.</summary>
+    /// <summary>
+    /// A binary document (DOCX, PPTX, XLSX, PDF, ...) converted to Markdown, then inlined - by Maxwell's
+    /// built-in converters, or an external tool (markitdown) for formats they don't cover.
+    /// See <see cref="LoadedAttachment.Converter"/>.
+    /// </summary>
     Converted,
 
     /// <summary>A directory: a file listing is inlined so the model knows what's there (it can then use its read tool).</summary>
@@ -54,6 +58,14 @@ public sealed class LoadedAttachment
     /// <summary>Why the attachment couldn't be loaded - only for <see cref="AttachmentKind.Failed"/>.</summary>
     public string? Error { get; init; }
 
+    /// <summary>
+    /// For <see cref="AttachmentKind.Converted"/>: <see cref="BuiltInConverter"/>, or the external command
+    /// that did it ("markitdown", "markitdown-dotnet", ...).
+    /// </summary>
+    public string? Converter { get; init; }
+
+    public const string BuiltInConverter = "maxwell";
+
     /// <summary>Lightweight description for the transcript and the CLI (no bytes, no text).</summary>
     public AttachmentInfo ToInfo() => new()
     {
@@ -64,6 +76,7 @@ public sealed class LoadedAttachment
         TextChars = Text?.Length,
         Truncated = Truncated,
         Error = Error,
+        Converter = Converter,
     };
 }
 
@@ -76,7 +89,7 @@ public sealed class AttachmentOptions
     /// <summary>Largest image sent to the model. Bigger images fail instead of blowing up the request.</summary>
     public long MaxImageBytes { get; init; } = 20 * 1024 * 1024;
 
-    /// <summary>Largest input file read as text or handed to markitdown.</summary>
+    /// <summary>Largest input file read as text or converted.</summary>
     public long MaxFileBytes { get; init; } = 50 * 1024 * 1024;
 
     /// <summary>Inlined text (plain or converted) is cut to this many characters, so one big PDF can't fill the whole context window.</summary>
@@ -85,12 +98,23 @@ public sealed class AttachmentOptions
     /// <summary>Most entries listed for an @directory reference.</summary>
     public int MaxDirectoryEntries { get; init; } = 200;
 
+    /// <summary>The built-in converters (Word, PowerPoint, Excel, HTML, EPUB, notebooks, zip).</summary>
+    public Conversion.DocumentConverters Converters { get; init; } = Conversion.DocumentConverters.Default;
+
     /// <summary>
-    /// Command used to convert documents to Markdown. Defaults to the MAXWELL_MARKITDOWN
-    /// environment variable, or "markitdown" on PATH (<c>pip install 'markitdown[all]'</c>).
+    /// External converter for formats the built-in ones don't cover (and for files they fail on): run as
+    /// <c>command &lt;file&gt;</c>, Markdown on stdout. Defaults to the MAXWELL_MARKITDOWN environment
+    /// variable; when that isn't set, <see cref="DefaultMarkItDownCommands"/> are tried in order.
     /// </summary>
-    public string MarkItDownCommand { get; init; } =
-        Environment.GetEnvironmentVariable("MAXWELL_MARKITDOWN") is { Length: > 0 } fromEnv ? fromEnv : "markitdown";
+    public string? MarkItDownCommand { get; init; } =
+        Environment.GetEnvironmentVariable("MAXWELL_MARKITDOWN") is { Length: > 0 } fromEnv ? fromEnv : null;
+
+    /// <summary>
+    /// Tried when <see cref="MarkItDownCommand"/> isn't set: Python's markitdown
+    /// (<c>pip install 'markitdown[all]'</c>), then the .NET port
+    /// (<c>dotnet tool install -g ElBruno.MarkItDotNet.Cli</c>).
+    /// </summary>
+    public static IReadOnlyList<string> DefaultMarkItDownCommands { get; } = ["markitdown", "markitdown-dotnet"];
 
     public TimeSpan MarkItDownTimeout { get; init; } = TimeSpan.FromSeconds(120);
 }
@@ -108,6 +132,9 @@ public sealed class AttachmentInfo
 
     /// <summary>Characters of text inlined (Text/Converted/Directory only).</summary>
     public int? TextChars { get; set; }
+
+    /// <summary>Who converted a Converted attachment: "maxwell" (built in) or the external command.</summary>
+    public string? Converter { get; set; }
 
     public bool Truncated { get; set; }
     public string? Error { get; set; }

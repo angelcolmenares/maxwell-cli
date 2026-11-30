@@ -366,7 +366,9 @@ internal sealed class StreamRenderer(string agentName)
         {
             nameof(AttachmentKind.Image) => $"image, {size}",
             nameof(AttachmentKind.Text) => $"text, {attachment.TextChars:N0} chars",
-            nameof(AttachmentKind.Converted) => $"{Path.GetExtension(attachment.Path).TrimStart('.').ToUpperInvariant()} → markdown, {attachment.TextChars:N0} chars",
+            nameof(AttachmentKind.Converted) => $"{Path.GetExtension(attachment.Path).TrimStart('.').ToUpperInvariant()} → markdown" +
+                                                (attachment.Converter is { } via && via != LoadedAttachment.BuiltInConverter ? $" via {via}" : string.Empty) +
+                                                $", {attachment.TextChars:N0} chars",
             nameof(AttachmentKind.Directory) => "directory listing",
             _ => attachment.Kind,
         };
