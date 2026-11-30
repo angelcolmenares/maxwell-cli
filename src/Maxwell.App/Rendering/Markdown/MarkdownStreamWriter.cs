@@ -42,9 +42,8 @@ internal sealed class MarkdownStreamWriter
 
     private static readonly string[] Bullets = ["•", "◦", "▪"];
 
-    private readonly TextWriter _output;
+    private readonly IStyledTextSink _sink;
     private readonly Func<int> _width;
-    private readonly bool _ansi;
     private readonly int _startColumn;
     private readonly InlineFormatter _inline = new();
 
@@ -66,7 +65,6 @@ internal sealed class MarkdownStreamWriter
     private TextStyle _hangingStyle;
     private int _contentColumn;         // where text starts on this line (after the prefix)
     private TextStyle _blockStyle;
-    private TextStyle? _currentSgr;     // what the terminal is set to; null = unknown
 
     // Inline streaming state.
     private readonly StringBuilder _word = new();
@@ -83,10 +81,17 @@ internal sealed class MarkdownStreamWriter
     /// <param name="ansi">Write colours/attributes as ANSI escape sequences.</param>
     /// <param name="startColumn">Column the cursor is at when the answer starts (after "Maxwell> ").</param>
     public MarkdownStreamWriter(TextWriter output, Func<int> width, bool ansi, int startColumn = 0)
+        : this(new AnsiTextSink(output, ansi), width, startColumn)
     {
-        _output = output;
+    }
+
+    /// <param name="sink">Where the styled text goes (console, full-screen UI, a test recorder).</param>
+    /// <param name="width">Current width in columns (read on every wrap decision, so resizes apply).</param>
+    /// <param name="startColumn">Column the output starts at (after "Maxwell> ").</param>
+    public MarkdownStreamWriter(IStyledTextSink sink, Func<int> width, int startColumn = 0)
+    {
+        _sink = sink;
         _width = width;
-        _ansi = ansi;
         _startColumn = startColumn;
         _column = startColumn;
     }
@@ -119,7 +124,7 @@ internal sealed class MarkdownStreamWriter
         }
 
         FlushTable();
-        ResetStyle();
+        _sink.Complete();
     }
 
     private void Feed(char c)
@@ -738,13 +743,7 @@ internal sealed class MarkdownStreamWriter
             return;
         }
 
-        if (_ansi && _currentSgr != style)
-        {
-            _output.Write(style == TextStyle.None ? Sgr.Reset : Sgr.For(style));
-            _currentSgr = style;
-        }
-
-        _output.Write(text);
+        _sink.Write(text, style);
         _column += TextWidth.Of(text);
     }
 
@@ -756,18 +755,8 @@ internal sealed class MarkdownStreamWriter
 
     private void NewLine()
     {
-        ResetStyle();
-        _output.Write('\n');
+        _sink.NewLine();
         _column = 0;
         _contentColumn = 0;
-    }
-
-    private void ResetStyle()
-    {
-        if (_ansi && _currentSgr is not TextStyle.None)
-        {
-            _output.Write(Sgr.Reset);
-            _currentSgr = TextStyle.None;
-        }
     }
 }
