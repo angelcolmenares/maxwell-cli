@@ -61,20 +61,18 @@ public sealed class BashTool(string rootDirectory)
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
+
+            // bash and its tools write UTF-8; without this .NET decodes with the console's code page
+            // on Windows and accented characters (ñ, á, ...) come back garbled.
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+
+            // Git for Windows' bash on Windows (wherever it's installed), /bin/bash elsewhere; MAXWELL_BASH overrides.
+            FileName = ShellLocator.Bash,
         };
 
-        if (OperatingSystem.IsWindows())
-        {
-            startInfo.FileName =  @"C:\Archivos de programa\Git\bin\bash.exe";
-            startInfo.ArgumentList.Add("-lc");
-            startInfo.ArgumentList.Add(command);
-        }
-        else
-        {
-            startInfo.FileName = "/bin/bash";
-            startInfo.ArgumentList.Add("-lc");
-            startInfo.ArgumentList.Add(command);
-        }
+        startInfo.ArgumentList.Add("-lc");
+        startInfo.ArgumentList.Add(command);
 
         using var process = new Process { StartInfo = startInfo };
         var stdout = new StringBuilder();
@@ -92,7 +90,8 @@ public sealed class BashTool(string rootDirectory)
         }
         catch (Exception ex)
         {
-            return $"Error: could not start command: {ex.Message}";
+            return $"Error: could not start bash ('{startInfo.FileName}'): {ex.Message}." +
+                   (OperatingSystem.IsWindows() ? $" {ShellLocator.InstallHint}" : string.Empty);
         }
 
         process.BeginOutputReadLine();

@@ -65,6 +65,15 @@ maxwell-cli libraries       # list the libraries (see Libraries)
 maxwell-cli libraries trust deploy.sh
 ```
 
+**bash on Windows.** The `bash` tool and `.sh` libraries use Git for Windows' bash. Maxwell
+looks for it in the usual install folders (`Program Files`, `Program Files (x86)`,
+`%LOCALAPPDATA%\Programs`), then next to `git.exe` on PATH - which finds it wherever Git was
+installed, e.g. `C:\Archivos de programa\Git` - then any other `bash.exe` on PATH except WSL's
+(`System32`), which runs in a Linux VM with a different file system. Set `MAXWELL_BASH` to the
+full path of `bash.exe` to choose one yourself. On Linux/macOS it's `/bin/bash` (or `bash`
+from PATH). Command output is read as UTF-8, so accented text (`ñ`, `á`) reaches the agent
+intact on Windows too. If no bash is found, the tool's error says how to fix it.
+
 In the chat: `/exit` (or `/quit`, `/q`) ends it, Esc or Ctrl+C stops the agent mid-answer,
 `@path` attaches a file (Tab completes), `/permissions`, `/verbose` and `/markdown` change
 what is asked and shown.
@@ -374,7 +383,8 @@ $env:SEARXNG_URL = "http://localhost:8888"        # PowerShell
 ```
 
 (On Windows, `setx SEARXNG_URL http://localhost:8888` makes it permanent for new terminals.)
-Maxwell's `bash` tool runs through Git Bash on Windows. The skill's scripts are **Node.js**,
+Maxwell's `bash` tool runs through Git Bash on Windows (see [bash on Windows](#build-and-run)).
+The skill's scripts are **Node.js**,
 not Python, so the only runtime needed is the Node.js 18+ that `playwright-cli` already
 requires.
 
@@ -660,8 +670,8 @@ maxwell-cli libraries                  # list them: home/project, approved or no
 maxwell-cli libraries trust deploy.sh  # approve the current version
 ```
 
-On Windows, `.sh` libraries run with Git for Windows' bash (found in its usual install
-folders); set `MAXWELL_BASH` to use another one.
+On Windows, `.sh` libraries run with Git for Windows' bash, found the same way as for the
+`bash` tool (see [Build and run](#build-and-run)).
 
 ## Tasks and `maxwell-cli work`
 
