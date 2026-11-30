@@ -218,6 +218,37 @@ public sealed class MarkdownRenderingTests
         Assert.Equal(new[] { "a", "b|c", "`d|e`" }, MarkdownTable.SplitRow(@"| a | b\|c | `d|e` |").ToArray());
     }
 
+    [Fact]
+    public void Other_destinations_receive_styled_runs_and_line_breaks()
+    {
+        // What a full-screen UI gets instead of escape sequences: text, its style, and line ends.
+        var sink = new RecordingSink();
+        var writer = new MarkdownStreamWriter(sink, () => 80);
+
+        writer.Write("# Title\nSome **bold** and `code`.\n- item");
+        writer.Complete();
+
+        Assert.Equal(
+            new[]
+            {
+                "Title:Heading1", "⏎",
+                "Some:None", " :None", "bold:Bold", " :None", "and:None", " :None", "code:Code", ".:None", "⏎",
+                "• :Muted", "item:None", "⏎", "■",
+            },
+            sink.Events.ToArray());
+    }
+
+    private sealed class RecordingSink : IStyledTextSink
+    {
+        public List<string> Events { get; } = [];
+
+        public void Write(string text, TextStyle style) => Events.Add($"{text}:{style}");
+
+        public void NewLine() => Events.Add("⏎");
+
+        public void Complete() => Events.Add("■");
+    }
+
     private static string Render(string markdown, int width = 80, int startColumn = 0, int chunkSize = int.MaxValue, bool ansi = false)
     {
         var output = new StringWriter();
