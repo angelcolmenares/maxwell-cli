@@ -303,7 +303,7 @@ public sealed class MaxwellSessionService
             ? agentConfig.ContextWindow
             : string.IsNullOrWhiteSpace(connectionConfig.Options.Endpoint)
                 ? null
-                : await ContextWindowProbe.ProbeAsync(connectionConfig.Options.Endpoint);
+                : await ContextWindowProbe.ProbeAsync(connectionConfig.Options.Endpoint, connectionConfig.Options.ApiKey);
         var contextGuard = new ContextGuard(contextWindow);
 
         var provider = _providers.Resolve(connectionConfig.ClientType);

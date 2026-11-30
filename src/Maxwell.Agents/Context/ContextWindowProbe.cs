@@ -5,41 +5,54 @@ namespace Maxwell.Agents.Context;
 
 /// <summary>
 /// Asks a llama.cpp server how big its context window is (<c>GET /props</c>, the server's runtime
-/// <c>n_ctx</c> - what <c>-c</c>/<c>--ctx-size</c> set, per slot). Other OpenAI-compatible servers don't
-/// have that endpoint; then the answer is null and <c>contextWindow</c> in agents.json is the way to
-/// tell Maxwell.
+/// <c>n_ctx</c> - what <c>-c</c>/<c>--ctx-size</c> set, per slot). Sends the connection's API key, like the
+/// chat requests do: a server started with <c>--api-key</c> answers 401 to <c>/props</c> without it.
+/// Other OpenAI-compatible servers don't have that endpoint; then the answer is null and
+/// <c>contextWindow</c> in agents.json is the way to tell Maxwell.
 /// </summary>
 internal static class ContextWindowProbe
 {
     private static readonly ConcurrentDictionary<string, int?> Cache = new(StringComparer.OrdinalIgnoreCase);
 
-    public static async Task<int?> ProbeAsync(string endpoint, CancellationToken cancellationToken = default)
+    public static async Task<int?> ProbeAsync(string endpoint, string? apiKey = null, CancellationToken cancellationToken = default)
     {
         if (Cache.TryGetValue(endpoint, out var cached))
         {
             return cached;
         }
 
-        int? size = null;
-        if (PropsUri(endpoint) is { } uri)
+        if (PropsUri(endpoint) is not { } uri)
         {
-            try
-            {
-                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
-                using var response = await http.GetAsync(uri, cancellationToken);
-                if (response.IsSuccessStatusCode)
-                {
-                    size = ParseContextSize(await response.Content.ReadAsStringAsync(cancellationToken));
-                }
-            }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
-            {
-                // Not llama.cpp, or not reachable right now: the size stays unknown.
-            }
+            return null;
         }
 
-        Cache[endpoint] = size;
-        return size;
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            if (!string.IsNullOrWhiteSpace(apiKey))
+            {
+                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey.Trim());
+            }
+
+            using var response = await http.SendAsync(request, cancellationToken);
+            if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+            {
+                return null; // a wrong or missing key: not a definite answer, so don't remember it
+            }
+
+            // Remembered for this endpoint: the size, or that this server can't say (no /props, not JSON).
+            var size = response.IsSuccessStatusCode
+                ? ParseContextSize(await response.Content.ReadAsStringAsync(cancellationToken))
+                : null;
+            Cache[endpoint] = size;
+            return size;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Not reachable right now (or too slow): unknown this time; the next session asks again.
+            return null;
+        }
     }
 
     /// <summary><c>http://host:8080/v1</c> → <c>http://host:8080/props</c>.</summary>

@@ -556,7 +556,8 @@ session eventually wouldn't. Maxwell keeps track and makes room.
 ```
 
 That's the last model call as the server counted it (prompt + reply). The window size comes from
-the llama.cpp server (`GET /props`); for servers that don't have that endpoint, or to make Maxwell
+the llama.cpp server (`GET /props`, sent with the connection's `apiKey`, so servers started with
+`--api-key` answer too); for servers that don't have that endpoint, or to make Maxwell
 treat the window as smaller, set `"contextWindow": 32768` in the agent's `agents.json` entry.
 From 80% the line turns yellow. `/context` shows the details - what's in the history, and how much
 of it is conversation, tool calls and results, or attachments.

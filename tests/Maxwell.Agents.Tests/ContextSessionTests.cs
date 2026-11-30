@@ -19,9 +19,9 @@ namespace Maxwell.Agents.Tests;
 public sealed class ContextSessionTests : IAsyncDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "maxwell-context-" + Guid.NewGuid().ToString("N"));
-    private readonly FakeLlamaServer _server = FakeLlamaServer.Start(contextSize: 4096);
+    private FakeLlamaServer _server = FakeLlamaServer.Start(contextSize: 4096);
 
-    private MaxwellSessionService CreateService(int? contextWindow = null)
+    private MaxwellSessionService CreateService(int? contextWindow = null, string apiKey = "no-key")
     {
         var home = Path.Combine(_root, "home");
         var work = Path.Combine(_root, "work");
@@ -31,7 +31,7 @@ public sealed class ContextSessionTests : IAsyncDisposable
 
         File.WriteAllText(Path.Combine(home, ".maxwell", "connections.json"), JsonSerializer.Serialize(new[]
         {
-            new { name = "fake", clientType = "OpenAI", options = new { apiKey = "no-key", endpoint = _server.Endpoint } },
+            new { name = "fake", clientType = "OpenAI", options = new { apiKey, endpoint = _server.Endpoint } },
         }));
         File.WriteAllText(Path.Combine(home, ".maxwell", "agents.json"), JsonSerializer.Serialize(new[]
         {
@@ -67,6 +67,20 @@ public sealed class ContextSessionTests : IAsyncDisposable
         Assert.Equal(2, calls.Count);
         Assert.Equal(_server.LastUsageTotal, session.Record.ContextTokens);
         Assert.True(session.Record.CumulativeUsage!.InputTokenCount > session.Record.ContextTokens);
+    }
+
+    [Fact]
+    public async Task TheProbeSendsTheApiKey_ForServersStartedWithApiKey()
+    {
+        await _server.DisposeAsync();
+        _server = FakeLlamaServer.Start(contextSize: 8192, requiredApiKey: "s3cret");
+
+        var withoutKey = await CreateService().ResolveAsync(new SessionResolutionRequest());
+        Assert.Null(withoutKey.Context.ContextWindow);
+
+        // The 401 wasn't remembered: with the right key, the same endpoint answers.
+        var withKey = await CreateService(apiKey: "s3cret").ResolveAsync(new SessionResolutionRequest());
+        Assert.Equal(8192, withKey.Context.ContextWindow);
     }
 
     [Fact]
@@ -176,11 +190,13 @@ public sealed class ContextSessionTests : IAsyncDisposable
     {
         private readonly HttpListener _listener = new();
         private readonly int _contextSize;
+        private readonly string? _requiredApiKey;
         private readonly Task _loop;
 
-        private FakeLlamaServer(int contextSize, int port)
+        private FakeLlamaServer(int contextSize, string? requiredApiKey, int port)
         {
             _contextSize = contextSize;
+            _requiredApiKey = requiredApiKey;
             Endpoint = $"http://127.0.0.1:{port}/v1";
             _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
             _listener.Start();
@@ -191,13 +207,14 @@ public sealed class ContextSessionTests : IAsyncDisposable
         public ConcurrentQueue<JsonNode> Requests { get; } = new();
         public long LastUsageTotal { get; private set; }
 
-        public static FakeLlamaServer Start(int contextSize)
+        /// <param name="requiredApiKey">Like llama.cpp's <c>--api-key</c>: requests without this Bearer token get 401.</param>
+        public static FakeLlamaServer Start(int contextSize, string? requiredApiKey = null)
         {
             var probe = new TcpListener(IPAddress.Loopback, 0);
             probe.Start();
             var port = ((IPEndPoint)probe.LocalEndpoint).Port;
             probe.Stop();
-            return new FakeLlamaServer(contextSize, port);
+            return new FakeLlamaServer(contextSize, requiredApiKey, port);
         }
 
         private async Task LoopAsync()
@@ -228,6 +245,13 @@ public sealed class ContextSessionTests : IAsyncDisposable
         private async Task HandleAsync(HttpListenerContext context)
         {
             var response = context.Response;
+            if (_requiredApiKey is not null && context.Request.Headers["Authorization"] != $"Bearer {_requiredApiKey}")
+            {
+                response.StatusCode = 401;
+                await WriteAsync(response, "application/json", "{\"error\":{\"code\":401,\"message\":\"Invalid API Key\",\"type\":\"authentication_error\"}}");
+                return;
+            }
+
             if (context.Request.HttpMethod == "GET")
             {
                 await WriteAsync(response, "application/json", $$"""{"default_generation_settings":{"n_ctx":{{_contextSize}}},"total_slots":1}""");
