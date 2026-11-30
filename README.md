@@ -65,6 +65,14 @@ maxwell-cli libraries       # list the libraries (see Libraries)
 maxwell-cli libraries trust deploy.sh
 ```
 
+**bash on Windows.** The `bash` tool and `.sh` libraries use Git for Windows' bash. Maxwell
+looks for it in the usual install folders (`Program Files`, `Program Files (x86)`,
+`%LOCALAPPDATA%\Programs`), then next to `git.exe` on PATH - which finds it wherever Git was
+installed, e.g. `C:\Archivos de programa\Git` - then any other `bash.exe` on PATH except WSL's
+(`System32`), which runs in a Linux VM with a different file system. Set `MAXWELL_BASH` to the
+full path of `bash.exe` to choose one yourself. On Linux/macOS it's `/bin/bash` (or `bash`
+from PATH).
+
 In the chat: `/exit` (or `/quit`, `/q`) ends it, Esc or Ctrl+C stops the agent mid-answer,
 `@path` attaches a file (Tab completes), `/permissions`, `/verbose` and `/markdown` change
 what is asked and shown.
@@ -660,8 +668,8 @@ maxwell-cli libraries                  # list them: home/project, approved or no
 maxwell-cli libraries trust deploy.sh  # approve the current version
 ```
 
-On Windows, `.sh` libraries run with Git for Windows' bash (found in its usual install
-folders); set `MAXWELL_BASH` to use another one.
+On Windows, `.sh` libraries run with Git for Windows' bash, found the same way as for the
+`bash` tool (see [Build and run](#build-and-run)).
 
 ## Tasks and `maxwell-cli work`
 

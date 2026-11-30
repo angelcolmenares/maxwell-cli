@@ -7,7 +7,7 @@ namespace Maxwell.Agents.Libraries;
 /// Runs a library script with the interpreter for its type, in the project's working directory:
 ///
 /// <list type="table">
-///   <item><term>.sh .bash</term><description><c>bash script args</c> (on Windows, Git for Windows' bash - see <see cref="FindBash"/>)</description></item>
+///   <item><term>.sh .bash</term><description><c>bash script args</c> (on Windows, Git for Windows' bash - see <see cref="Tools.ShellLocator"/>)</description></item>
 ///   <item><term>.py</term><description><c>python3 script args</c> (<c>python</c> on Windows)</description></item>
 ///   <item><term>.js .mjs .cjs</term><description><c>node script args</c></description></item>
 ///   <item><term>.ps1</term><description><c>pwsh -NoProfile -File script args</c></description></item>
@@ -36,7 +36,7 @@ public static class LibraryRunner
         {
             command = Path.GetExtension(library.FullPath).ToLowerInvariant() switch
             {
-                ".sh" or ".bash" => [FindBash(), library.FullPath, .. arguments],
+                ".sh" or ".bash" => [Tools.ShellLocator.Bash, library.FullPath, .. arguments],
                 ".py" => [OperatingSystem.IsWindows() ? "python" : "python3", library.FullPath, .. arguments],
                 ".js" or ".mjs" or ".cjs" => ["node", library.FullPath, .. arguments],
                 ".ps1" => ["pwsh", "-NoProfile", "-File", library.FullPath, .. arguments],
@@ -148,42 +148,6 @@ public static class LibraryRunner
         return report.Length <= MaxOutputChars
             ? report
             : string.Concat(report.AsSpan(0, MaxOutputChars), $"\n... [{report.Length - MaxOutputChars} more characters truncated] ...");
-    }
-
-    /// <summary>
-    /// bash for .sh libraries. On Windows: MAXWELL_BASH if set, then Git for Windows' usual install
-    /// locations, then whatever "bash" is on PATH (note: that can be WSL's bash, which sees a different
-    /// file system - set MAXWELL_BASH if so).
-    /// </summary>
-    public static string FindBash()
-    {
-        if (Environment.GetEnvironmentVariable("MAXWELL_BASH") is { Length: > 0 } configured)
-        {
-            return configured;
-        }
-
-        if (!OperatingSystem.IsWindows())
-        {
-            return "bash";
-        }
-
-        var candidates = new[]
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
-        };
-
-        foreach (var root in candidates.Where(r => !string.IsNullOrEmpty(r)))
-        {
-            var bash = Path.Combine(root, "Git", "bin", "bash.exe");
-            if (File.Exists(bash))
-            {
-                return bash;
-            }
-        }
-
-        return "bash";
     }
 
     private static void Append(StringBuilder report, string label, StringBuilder stream)
