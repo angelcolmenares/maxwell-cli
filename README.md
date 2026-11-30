@@ -13,6 +13,7 @@ maxwell/
     Maxwell.App/       what the front ends share: the command line (System.CommandLine), startup, the
                        `work`, `tasks` and `libraries` commands, console rendering (Markdown, tool activity)
     Maxwell.Cli/       maxwell-cli: the console chat (line editor, prompts, Ctrl+C/Esc handling)
+    Maxwell.Tui/       maxwell-tui (preview): a full-screen chat with Terminal.Gui v2
   tests/
     Maxwell.Agents.Tests/   xunit tests
     skill-scripts/          Node tests for the web-search skill's scripts
@@ -24,6 +25,7 @@ maxwell/
 - [On-disk layout](#on-disk-layout)
 - [Skills](#skills): [SkillSmith](#skillsmith), [AgentSmith](#agentsmith), [Built-in skills](#built-in-skills)
 - **[Browsing and searching the web](#browsing-and-searching-the-web)**: [Quick start](#quick-start), [`web-browser`](#the-web-browser-skill), [`web-search`](#the-web-search-skill), [Setting up SearXNG](#setting-up-searxng)
+- [`maxwell-tui` (preview)](#maxwell-tui-preview) (full-screen chat)
 - [Permissions](#permissions) (asking before bash, write and edit)
 - [Stopping and exiting](#stopping-and-exiting)
 - [What you see while an agent works](#what-you-see-while-an-agent-works)
@@ -437,6 +439,38 @@ service restrict automated queries: fine for light personal use, but worth knowi
   instructions, but it has no `bash`, so it can't copy skill folders: do that step by hand.)
 - **Only for one project.** Put the folder in the project's `.maxwell/skills/<AgentName>/`
   instead (both locations are checked).
+
+## `maxwell-tui` (preview)
+
+A second front end: the same sessions, agents, tools, permissions and libraries as
+`maxwell-cli`, in a full-screen window ([Terminal.Gui](https://github.com/gui-cs/Terminal.Gui) v2).
+
+```bash
+dotnet run --project src/Maxwell.Tui                 # new chat
+dotnet run --project src/Maxwell.Tui -- --session <id>
+# or: dotnet pack src/Maxwell.Tui -c Release && dotnet tool install -g --add-source src/Maxwell.Tui/nupkg maxwell-tui
+```
+
+It takes exactly the same command line as `maxwell-cli` (it's shared, in `Maxwell.App`):
+`--session`, `--agent`, `--allow-all`, and `maxwell-tui work | tasks | libraries` run the same
+console commands. Only the chat is different:
+
+- the conversation fills the window, the prompt stays at the bottom, a status bar shows the
+  agent, the session and the last tok/s;
+- answers stream as Markdown with the same renderer and colours as the console; tool calls,
+  attachments and tables-in-progress get the same live `⠹ … 2.3s` → `✓`/`✗` lines;
+- permission and library questions open as dialogs (the default button is **No**);
+- **Enter** sends, **Esc** stops the agent mid-answer, **PgUp/PgDn** scroll, **Ctrl+Q** or
+  `/exit` quits; a resumed session shows its history.
+
+`MAXWELL_TUI_INLINE=1` tries Terminal.Gui's inline mode: drawn at the bottom of the normal
+terminal buffer (what was on screen before stays visible above) instead of the alternate screen.
+
+**What a preview means here** - not there yet: `@` Tab completion, prompt history, `/verbose`,
+`/markdown`, `/permissions`; text already on screen isn't re-wrapped when the window is resized;
+the conversation has no text selection of its own (use your terminal's Shift+drag); and the
+conversation doesn't go into the terminal's scrollback - not even in inline mode, where it stays
+inside the app's region. Tried on Linux terminals; give it a go on Windows Terminal / VS Code.
 
 ## Permissions
 
