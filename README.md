@@ -21,6 +21,7 @@ maxwell/
 - [On-disk layout](#on-disk-layout)
 - [Skills](#skills): [SkillSmith](#skillsmith), [AgentSmith](#agentsmith), [Built-in skills](#built-in-skills)
 - **[Browsing and searching the web](#browsing-and-searching-the-web)**: [Quick start](#quick-start), [`web-browser`](#the-web-browser-skill), [`web-search`](#the-web-search-skill), [Setting up SearXNG](#setting-up-searxng)
+- [Permissions](#permissions) (asking before bash, write and edit)
 - [Stopping and exiting](#stopping-and-exiting)
 - [What you see while an agent works](#what-you-see-while-an-agent-works)
 - [Attaching files with `@`](#attaching-files-with-)
@@ -404,6 +405,59 @@ service restrict automated queries: fine for light personal use, but worth knowi
   instructions, but it has no `bash`, so it can't copy skill folders: do that step by hand.)
 - **Only for one project.** Put the folder in the project's `.maxwell/skills/<AgentName>/`
   instead (both locations are checked).
+
+## Permissions
+
+`bash`, `write` and `edit` change things on your machine, so before running one that your
+rules don't allow, the chat asks:
+
+```
+  ⚠ bash wants to run:
+      git status && dotnet publish -c Release
+    [y] yes  [a] always: bash(dotnet publish*)  [n] no  ›
+
+  ⚠ edit wants to change src/Program.cs (−1 +4 lines)
+    [y] yes  [a] all edits this session  [n] no  [d] diff  ›
+```
+
+- **[n]** refuses: the agent is told you said no and looks for another way.
+- **[a]** on bash saves an allow rule for that command (`dotnet publish*`; for destructive
+  commands like `rm`, `curl` or `sudo` only the exact command) so it isn't asked again in this
+  project. On write/edit it accepts every edit inside the project for the rest of the session.
+- **Read-only commands never ask:** `ls`, `cat`, `head`, `grep`, `find` (without `-delete`/`-exec`),
+  `git status/log/diff/show/blame/branch`, `--version`... unless they redirect output into a file.
+- A command line is judged by its parts: in `git status && rm -rf build` both must be allowed,
+  including commands inside `$(...)` and backticks.
+
+**Rules** are `tool` or `tool(pattern)`. For bash the pattern is matched against each command
+(`*` = anything); for write/edit against the file path relative to the project (`*` = within a
+folder, `**` = across folders). **Deny always wins.**
+
+```jsonc
+// ~/.maxwell/permissions.json - yours, every project
+{
+  "allow": ["bash(dotnet test*)", "bash(npm run *)", "edit(src/**)", "write(docs/**)"],
+  "deny":  ["bash(git push*)", "bash(rm -rf /*)", "edit(**/*.lock)"]
+}
+```
+
+| File | What counts |
+| --- | --- |
+| `~/.maxwell/permissions.json` | allow + deny, every project |
+| `~/.maxwell/projects/{ProjectId}/permissions.json` | allow + deny, this project - where **[a]** saves |
+| `./.maxwell/permissions.json` (in the project) | **deny only** - a cloned repository can restrict agents but never grant itself permissions |
+
+**Switches:** `/permissions` in the chat lists the rules in effect; `/permissions off` stops
+asking for the rest of the session (deny rules still apply) and `/permissions on` resumes.
+`--allow-all` starts a chat (or `work` run) that way. `maxwell-cli work` can't ask, so there
+bash/write/edit run only where your allow rules permit, unless you pass `--allow-all`; anything
+else is refused and the agent told why.
+
+This guards against mistakes and injected instructions (a web page or a PDF telling the agent
+to run something); it is not a sandbox - an allowed `dotnet test` still runs the project's
+code. It also closes the gap left by library approval: running a project script through `bash`
+asks too, while an approved library runs through `run_library` without asking - which makes
+libraries the way to give an agent a reviewed operation it can run on its own.
 
 ## Stopping and exiting
 

@@ -6,6 +6,7 @@ using Maxwell.Agents.Attachments;
 using Maxwell.Agents.Hooks;
 using Maxwell.Agents.Libraries;
 using Maxwell.Agents.Models;
+using Maxwell.Agents.Permissions;
 using Maxwell.Agents.Plugins;
 using Maxwell.Agents.Providers;
 using Maxwell.Agents.Storage;
@@ -59,6 +60,12 @@ public sealed class ActiveSession
     /// <summary>How @file references in prompts are loaded for this session's agent (e.g. whether images are allowed).</summary>
     public AttachmentOptions AttachmentOptions { get; init; } = new();
 
+    /// <summary>
+    /// What bash/write/edit may do without asking in this session: the rules, plus session switches
+    /// (<see cref="PermissionPolicy.AllowAll"/>, <see cref="PermissionPolicy.AcceptEdits"/>).
+    /// </summary>
+    public PermissionPolicy Permissions { get; init; } = new(Environment.CurrentDirectory);
+
     /// <summary>Carries this session's tool start/end events into the running turn's stream.</summary>
     internal ToolActivityRelay ToolActivity { get; init; } = new();
 }
@@ -83,6 +90,18 @@ public sealed class MaxwellSessionService
     /// null (e.g. unattended <c>maxwell-cli work</c>), unapproved project libraries are refused.
     /// </summary>
     public ILibraryApprover? LibraryApprover { get; set; }
+
+    /// <summary>
+    /// Asks the user about bash/write/edit calls the permission rules don't settle. The chat sets
+    /// one; when it's null (unattended <c>maxwell-cli work</c>) those calls are refused.
+    /// </summary>
+    public IPermissionPrompt? PermissionPrompt { get; set; }
+
+    /// <summary>
+    /// <c>--allow-all</c>: new sessions start with <see cref="PermissionPolicy.AllowAll"/> on - nothing is
+    /// asked; deny rules still apply.
+    /// </summary>
+    public bool AllowAllTools { get; set; }
 
     /// <summary>Approved project libraries ({Home}/.maxwell/trusted-libraries.json).</summary>
     public LibraryTrustStore LibraryTrust => new(_paths.TrustedLibrariesFile);
@@ -250,7 +269,9 @@ public sealed class MaxwellSessionService
         var hookSession = new HookSessionInfo { AgentName = agentName, ProjectId = project.Id, SessionId = string.Empty };
 
         var toolActivity = new ToolActivityRelay();
-        List<AITool> tools = WrapTools(coreTools, hookSession, toolActivity);
+        var permissions = PermissionPolicy.Load(_paths, project.Id);
+        permissions.AllowAll = AllowAllTools;
+        List<AITool> tools = WrapTools(coreTools, hookSession, toolActivity, permissions);
 
         if (catalogTools.Count > 0)
         {
@@ -258,7 +279,7 @@ public sealed class MaxwellSessionService
             // "create_task"/... by their real names. The meta-tools get no hooks: wrapping call_tool
             // would fire every hook twice for one call. search_tools is still reported as activity
             // (it's informative); call_tool isn't, since the tool it runs reports itself.
-            var wrappedCatalog = WrapTools(catalogTools, hookSession, toolActivity).Cast<AIFunction>().ToList();
+            var wrappedCatalog = WrapTools(catalogTools, hookSession, toolActivity, permissions).Cast<AIFunction>().ToList();
             tools.AddRange(AgentToolset.CreateToolDiscoveryTools(wrappedCatalog, _toolSearch, _toolHints)
                 .Select(tool => tool is AIFunction { Name: "search_tools" } search ? new ObservedAIFunction(search, toolActivity) : tool));
             instructions = $"{instructions}\n\n{BuildToolDiscoverySection(wrappedCatalog)}";
@@ -305,6 +326,7 @@ public sealed class MaxwellSessionService
             IsNewSession = isNewSession,
             AttachmentOptions = new AttachmentOptions { SupportsImages = agentConfig.SupportsImages ?? true },
             ToolActivity = toolActivity,
+            Permissions = permissions,
         };
     }
 
@@ -320,10 +342,12 @@ public sealed class MaxwellSessionService
     /// session.Record.Turns[^1] right after draining the stream (see ChatConsole).
     /// </summary>
     /// <summary>
-    /// Wraps each tool for the hook pipeline (only when a plugin registered hooks) and, always, for
-    /// live activity reporting: <c>ObservedAIFunction(HookedAIFunction(tool))</c>.
+    /// Wraps each tool for live activity reporting (always), the hook pipeline (when a plugin
+    /// registered hooks) and, for bash/write/edit, the permission policy:
+    /// <c>ObservedAIFunction(HookedAIFunction(PermissionedAIFunction(tool)))</c> - so hooks can rewrite
+    /// or block first, and permissions judge what would actually run.
     /// </summary>
-    private List<AITool> WrapTools(IEnumerable<AITool> tools, HookSessionInfo hookSession, ToolActivityRelay activity) =>
+    private List<AITool> WrapTools(IEnumerable<AITool> tools, HookSessionInfo hookSession, ToolActivityRelay activity, PermissionPolicy permissions) =>
         tools
             .Select(tool =>
             {
@@ -332,7 +356,10 @@ public sealed class MaxwellSessionService
                     return tool;
                 }
 
-                var hooked = _hooks.HasHooks ? new HookedAIFunction(function, _hooks, hookSession) : function;
+                var guarded = PermissionPolicy.GovernedTools.Contains(function.Name)
+                    ? new PermissionedAIFunction(function, permissions, () => PermissionPrompt)
+                    : function;
+                var hooked = _hooks.HasHooks ? new HookedAIFunction(guarded, _hooks, hookSession) : guarded;
                 return (AITool)new ObservedAIFunction(hooked, activity);
             })
             .ToList();

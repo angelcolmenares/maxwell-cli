@@ -191,15 +191,17 @@ internal sealed class StreamRenderer(string agentName)
             StopActivity(_activityCallId, "  … (still running)", ConsoleColor.DarkGray);
         }
 
+        // All under the console lock: a tool may ask the user a question from its own thread
+        // (Interrupt) at the same moment, and it must see either no spinner yet or a complete one.
         lock (_consoleLock)
         {
             EnsureLineStart();
             _mode = Mode.None; // text after this needs its "agent>" label again
-        }
 
-        _activityCallId = callId;
-        _activityMessage = message;
-        _activity = ActivityIndicator.Start(_consoleLock, message, indent: "  ");
+            _activityCallId = callId;
+            _activityMessage = message;
+            _activity = ActivityIndicator.Start(_consoleLock, message, indent: "  ");
+        }
     }
 
     /// <summary>
@@ -230,12 +232,15 @@ internal sealed class StreamRenderer(string agentName)
 
     private void StopActivity(string? callId, string finalLine, ConsoleColor color)
     {
-        if (_activity is not null && _activityCallId == callId)
+        lock (_consoleLock)
         {
-            _activity.Stop(finalLine, color);
-            _activity = null;
-            _activityCallId = null;
-            return;
+            if (_activity is not null && _activityCallId == callId)
+            {
+                _activity.Stop(finalLine, color);
+                _activity = null;
+                _activityCallId = null;
+                return;
+            }
         }
 
         // An end without a matching start (shouldn't happen): just print it.

@@ -43,7 +43,11 @@ internal sealed class ActivityIndicator
         var indicator = new ActivityIndicator(consoleLock, message, animate: !Console.IsOutputRedirected, indent);
         if (indicator._animate)
         {
-            indicator.Draw();
+            lock (consoleLock)
+            {
+                indicator.Draw();
+            }
+
             indicator._timer = new Timer(_ => indicator.Tick(), null, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100));
         }
 
