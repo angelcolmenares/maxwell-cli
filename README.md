@@ -8,8 +8,10 @@ resumable, on-disk chat sessions.
 maxwell/
   Maxwell.sln
   src/
-    Maxwell.Agents/   class library: config, storage, providers, sessions, tools, plugins, hooks, built-in skills
-    Maxwell.Cli/       console app: arg parsing, chat loop, `work` and `tasks` commands
+    Maxwell.Agents/   class library: config, storage, providers, sessions, tools, plugins, hooks, built-in skills,
+                      attachments, libraries, permissions
+    Maxwell.Cli/       console app: arg parsing, chat loop (line editor, Markdown rendering, prompts),
+                       `work`, `tasks` and `libraries` commands
   tests/
     Maxwell.Agents.Tests/   xunit tests
     skill-scripts/          Node tests for the web-search skill's scripts
@@ -38,11 +40,13 @@ dotnet build
 dotnet run --project src/Maxwell.Cli -- --agent Maxwell
 ```
 
-Run the tests: `dotnet test` covers the tool search (stemmer, ranking, and a
-table of "what an agent might ask for -> which tool should come back"), the
-`search_tools`/`call_tool` round trip, and the built-in skills; and
-`node --test tests/skill-scripts/*.test.mjs` (Node.js 18+) tests the scripts that
-ship with the `web-search` skill against small local servers.
+Run the tests: `dotnet test Maxwell.sln` (also run by CI on every push and pull request)
+covers the tool search (stemmer, ranking, and a table of "what an agent might ask for ->
+which tool should come back"), the `search_tools`/`call_tool` round trip, the built-in
+skills, `@` attachments and their Tab completion, the line editor, tool activity events,
+Markdown rendering, libraries, interrupting a turn, and permissions; and
+`node --test tests/skill-scripts/*.test.mjs` (Node.js 18+) tests the scripts that ship
+with the `web-search` skill against small local servers.
 
 To use it as the `maxwell-cli` command from any directory, per the spec:
 
@@ -53,10 +57,17 @@ maxwell-cli
 maxwell-cli --session 121313
 maxwell-cli --session 121313 --agent MyAgent
 maxwell-cli --agent MyAgent
+maxwell-cli --allow-all     # don't ask before bash/write/edit (see Permissions)
 maxwell-cli work            # run this project's pending tasks (see Tasks)
+maxwell-cli work --allow-all
 maxwell-cli tasks           # list this project's task board
 maxwell-cli libraries       # list the libraries (see Libraries)
+maxwell-cli libraries trust deploy.sh
 ```
+
+In the chat: `/exit` (or `/quit`, `/q`) ends it, Esc or Ctrl+C stops the agent mid-answer,
+`@path` attaches a file (Tab completes), `/permissions`, `/verbose` and `/markdown` change
+what is asked and shown.
 
 ## On-disk layout
 
@@ -68,15 +79,21 @@ maxwell-cli libraries       # list the libraries (see Libraries)
   instructions/{AgentName}.md
   plugins/{pluginFolder}/    # optional: plugin.json + entry assembly (see below)
   seeded-skills.txt         # built-in skills already copied here (see Built-in skills)
+  scripts/                   # your libraries, every project (see Libraries)
+  trusted-libraries.json     # project libraries you approved (path + SHA-256)
+  permissions.json           # your allow/deny rules, every project (see Permissions)
   projects/{ProjectId}/
     sessions.json            # index: id, title, agent, timestamps
     tasks.json               # the project's shared task board (see Tasks)
     {sessionId}.json         # full transcript + serialized AgentSession
+    permissions.json         # your allow/deny rules for this project ("[a] always" saves here)
 
 {WorkingDirectory}/.maxwell/
   project.json                          # { "id": "<ProjectId>" }
   skills/{AgentName}/                   # optional additions to the Home skills
   instructions/{AgentName}.md           # optional override of the Home instructions
+  scripts/                              # the project's libraries (approved before first run)
+  permissions.json                      # deny rules only - a project can't grant itself permissions
 ```
 
 `ProjectId` is derived from the full, sanitized path of the working directory
@@ -688,7 +705,11 @@ assigned agent picks the work up either way:
   picked up in the same run. `--agent <name>` limits it to one agent's tasks;
   `--max-tasks <n>` (default 20) caps the run so two agents can't create tasks
   for each other forever. Exits `1` if any task failed. Ctrl+C stops cleanly
-  and puts the running task back to pending.
+  and puts the running task back to pending. Nobody is there to answer
+  questions, so `bash`/`write`/`edit` run only where your
+  [permission rules](#permissions) allow them (or with `--allow-all`), and
+  project [libraries](#libraries) only once approved (`maxwell-cli libraries
+  trust <name>`); anything else is refused and the agent is told why.
 - Or just open the assigned agent interactively: its open tasks are listed in
   its instructions at session start, so it can tell you about them and work
   through them with you.
@@ -902,4 +923,9 @@ actually stop a tool from running: they wrap the tool's real invocation
 directly, whereas by the time a tool call is visible anywhere else it has
 already executed. Multiple hooks run in registration order; for blocking, the
 first hook to call `Block` wins.
+
+Hooks run **before** the [permission](#permissions) check: a hook can block a call (the user
+is never asked) or rewrite its arguments, and the permission rules then judge the call as
+rewritten - the arguments that would actually run. A call the user refuses still reaches
+`OnAfterToolCallAsync`, with the "Tool call blocked: ..." message as its result.
 
