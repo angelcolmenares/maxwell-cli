@@ -1,4 +1,5 @@
 using Maxwell.Agents;
+using Maxwell.Agents.Context;
 using Maxwell.Agents.Attachments;
 using Maxwell.Agents.Models;
 using Maxwell.App.Rendering.Markdown;
@@ -55,6 +56,11 @@ internal sealed class StreamRenderer(string agentName)
     private ActivityIndicator? _tableIndicator;
     private int _tableRows;
 
+    // ContextTrimmed can come once per model call; one line per turn is enough.
+    private bool _trimmedShown;
+
+    private const string CompactionActivity = "maxwell:compaction";
+
     public void Handle(StreamEvent streamEvent)
     {
         switch (streamEvent)
@@ -87,6 +93,29 @@ internal sealed class StreamRenderer(string agentName)
 
             case ToolCallCompleted completed:
                 OnToolCompleted(completed);
+                break;
+
+            case ContextCompacting compacting:
+                StartActivity(CompactionActivity, elapsed =>
+                    $"{(compacting.Automatic ? "context nearly full - compacting" : "compacting context")}…{ElapsedSuffix(elapsed)}");
+                break;
+
+            case ContextCompacted compacted:
+                var (compactedLine, compactedColor) = FormatCompaction(compacted.Outcome);
+                StopActivity(CompactionActivity, compactedLine, compactedColor);
+                break;
+
+            case ContextTrimmed trimmed when !_trimmedShown:
+                _trimmedShown = true;
+                lock (_consoleLock)
+                {
+                    EnsureLineStart();
+                    _mode = Mode.None;
+                    WriteLine(
+                        $"  ✂ trimmed old tool output to fit the context window (≈{ContextFormat.Tokens(trimmed.TokensBefore)} → {ContextFormat.Tokens(trimmed.TokensAfter)})",
+                        ConsoleColor.DarkYellow);
+                }
+
                 break;
 
             case StreamChunk { IsReasoning: true } reasoning:
@@ -160,7 +189,24 @@ internal sealed class StreamRenderer(string agentName)
             Console.ResetColor();
             EnsureLineStart();
             _mode = Mode.None;
+            _trimmedShown = false;
         }
+    }
+
+    /// <summary>The line that replaces the "compacting…" spinner.</summary>
+    public static (string Line, ConsoleColor Color) FormatCompaction(CompactionOutcome outcome)
+    {
+        if (!outcome.Changed)
+        {
+            return outcome.Warning is { } problem
+                ? ($"  ✗ couldn't compact the context: {problem}", ConsoleColor.Yellow)
+                : ("  · nothing to compact yet: the context is all recent turns", ConsoleColor.DarkGray);
+        }
+
+        var line = $"  ✓ context compacted: {ContextFormat.Describe(outcome)}";
+        return outcome.Warning is { } warning
+            ? ($"{line} - {warning}", ConsoleColor.Yellow)
+            : (line, ConsoleColor.DarkGray);
     }
 
     private void OnToolCompleted(ToolCallCompleted completed)

@@ -58,11 +58,24 @@ public sealed class SessionRecord
     /// (built up via UsageDetails.Add(...) as each reply comes in).
     /// </summary>
     public UsageDetails? CumulativeUsage { get; set; }
+
+    /// <summary>
+    /// How much of the context window the conversation takes now, in tokens: the last model call's
+    /// prompt + reply as the server counted them, or an estimate right after a compaction.
+    /// </summary>
+    public long? ContextTokens { get; set; }
 }
 
 public sealed class ChatTurnRecord
 {
-    public required string Role { get; set; } // "user" | "assistant"
+    /// <summary>The <see cref="Role"/> of a compaction marker.</summary>
+    public const string CompactionRole = "compaction";
+
+    /// <summary>
+    /// "user" | "assistant" | "compaction" (a marker: the model's view of everything before it was
+    /// compacted; <see cref="Content"/> says how much).
+    /// </summary>
+    public required string Role { get; set; }
     public required string Content { get; set; }
     public DateTimeOffset Timestamp { get; set; }
 

@@ -58,4 +58,26 @@ public sealed class AgentConfig
     /// the default Filesystem tool profile get them.
     /// </summary>
     public bool? Libraries { get; set; }
+
+    /// <summary>
+    /// The model's context window in tokens. Optional: when omitted, Maxwell asks the llama.cpp server
+    /// (<c>GET /props</c>, its <c>-c</c>/<c>--ctx-size</c>). Set it for servers that can't say, or to
+    /// make Maxwell treat the window as smaller than it is.
+    /// </summary>
+    public int? ContextWindow { get; set; }
+
+    /// <summary>
+    /// Whether Maxwell compacts the conversation by itself when the context gets full (see
+    /// <see cref="CompactAt"/>). Defaults to true. When false, it only warns; <c>/compact</c> still works.
+    /// </summary>
+    public bool? AutoCompact { get; set; }
+
+    /// <summary>
+    /// How full the context window may get (0.1-0.95) before Maxwell compacts it before the next
+    /// message. Defaults to 0.8.
+    /// </summary>
+    public double? CompactAt { get; set; }
+
+    /// <summary>How many recent user turns compaction keeps word for word (1-20). Defaults to 4.</summary>
+    public int? CompactKeepTurns { get; set; }
 }

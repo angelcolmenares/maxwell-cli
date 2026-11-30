@@ -11,7 +11,9 @@ namespace Maxwell.Agents;
 ///   (before the model is called - converting a big PDF can take a while, so show progress);</item>
 ///   <item><see cref="StreamChunk"/>: answer text, or reasoning/"thinking" text when <see cref="StreamChunk.IsReasoning"/>;</item>
 ///   <item><see cref="ToolCallStarted"/> → <see cref="ToolCallCompleted"/> around every tool the model runs, reported live
-///   from the tool wrapper (not after the fact), so a long <c>bash</c> call can show a spinner.</item>
+///   from the tool wrapper (not after the fact), so a long <c>bash</c> call can show a spinner;</item>
+///   <item><see cref="ContextCompacting"/> → <see cref="ContextCompacted"/> before the message is sent, when the
+///   context window was nearly full; <see cref="ContextTrimmed"/> when old tool output had to be trimmed mid-turn.</item>
 /// </list>
 /// </summary>
 public abstract record StreamEvent;
@@ -57,3 +59,20 @@ public sealed record ToolCallCompleted(
     bool Succeeded,
     string? ResultPreview,
     string? Error) : StreamEvent;
+
+/// <summary>
+/// Maxwell is compacting the conversation (summarizing older turns, trimming old tool output) - before a
+/// message when the context was nearly full (<paramref name="Automatic"/>), or because of <c>/compact</c>.
+/// Can take a while: the model writes the summary. <see cref="ContextCompacted"/> follows.
+/// </summary>
+public sealed record ContextCompacting(bool Automatic) : StreamEvent;
+
+/// <summary>A compaction finished; <see cref="Context.CompactionOutcome.Changed"/> is false when there was nothing to compact.</summary>
+public sealed record ContextCompacted(Context.CompactionOutcome Outcome, bool Automatic) : StreamEvent;
+
+/// <summary>
+/// In the middle of a turn, a request would have come close to the context window, so the output of
+/// older tool calls was trimmed for it (≈ tokens before and after). The stored history is compacted
+/// before the next message.
+/// </summary>
+public sealed record ContextTrimmed(long TokensBefore, long TokensAfter) : StreamEvent;

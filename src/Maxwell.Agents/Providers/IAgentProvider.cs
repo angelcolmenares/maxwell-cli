@@ -17,4 +17,18 @@ namespace Maxwell.Agents.Providers;
 public interface IAgentProvider
 {
     AIAgent CreateAgent(ConnectionConfig connection, AgentConfig agentConfig, string instructions, IList<AITool>? tools = null);
+
+    /// <summary>
+    /// Like <see cref="CreateAgent(ConnectionConfig, AgentConfig, string, IList{AITool}?)"/>, with a decorator
+    /// for the agent's chat client: providers that can should put it directly around the client that talks
+    /// to the model (below the function-calling loop, so it sees every model call). Maxwell uses it to keep
+    /// one long turn from overflowing the context window. Providers that don't override this ignore it.
+    /// </summary>
+    AIAgent CreateAgent(
+        ConnectionConfig connection,
+        AgentConfig agentConfig,
+        string instructions,
+        IList<AITool>? tools,
+        Func<IChatClient, IChatClient>? decorateChatClient) =>
+        CreateAgent(connection, agentConfig, instructions, tools);
 }
