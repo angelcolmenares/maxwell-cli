@@ -1,4 +1,5 @@
 using Maxwell.Agents.Libraries;
+using Maxwell.App.Rendering;
 
 namespace Maxwell.Cli;
 

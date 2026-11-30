@@ -1,6 +1,7 @@
 using Maxwell.Agents;
 using Maxwell.Agents.Attachments;
 using Microsoft.Extensions.AI;
+using Maxwell.App.Rendering;
 
 namespace Maxwell.Cli;
 

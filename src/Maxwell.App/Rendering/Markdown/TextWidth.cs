@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace Maxwell.Cli.Markdown;
+namespace Maxwell.App.Rendering.Markdown;
 
 /// <summary>
 /// How many terminal columns text takes - which is not its string length: emoji (✅, 🚀),

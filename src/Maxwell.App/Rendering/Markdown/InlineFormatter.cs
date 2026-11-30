@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Maxwell.Cli.Markdown;
+namespace Maxwell.App.Rendering.Markdown;
 
 /// <summary>
 /// Inline Markdown (<c>**bold**</c>, <c>*italic*</c>, <c>`code`</c>, <c>~~strike~~</c>, <c>\*</c>

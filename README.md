@@ -9,9 +9,10 @@ maxwell/
   Maxwell.sln
   src/
     Maxwell.Agents/   class library: config, storage, providers, sessions, tools, plugins, hooks, built-in skills,
-                      attachments, libraries, permissions
-    Maxwell.Cli/       console app: arg parsing, chat loop (line editor, Markdown rendering, prompts),
-                       `work`, `tasks` and `libraries` commands
+                      attachments, libraries, permissions - no UI
+    Maxwell.App/       what the front ends share: the command line (System.CommandLine), startup, the
+                       `work`, `tasks` and `libraries` commands, console rendering (Markdown, tool activity)
+    Maxwell.Cli/       maxwell-cli: the console chat (line editor, prompts, Ctrl+C/Esc handling)
   tests/
     Maxwell.Agents.Tests/   xunit tests
     skill-scripts/          Node tests for the web-search skill's scripts
@@ -63,7 +64,11 @@ maxwell-cli work --allow-all
 maxwell-cli tasks           # list this project's task board
 maxwell-cli libraries       # list the libraries (see Libraries)
 maxwell-cli libraries trust deploy.sh
+maxwell-cli --help          # every command has its own help: maxwell-cli work --help, ...
 ```
+
+The command line lives in `Maxwell.App` (System.CommandLine), so other front ends accept exactly
+the same commands and options; `work`, `tasks` and `libraries` are the same code in all of them.
 
 **bash on Windows.** The `bash` tool and `.sh` libraries use Git for Windows' bash. Maxwell
 looks for it in the usual install folders (`Program Files`, `Program Files (x86)`,

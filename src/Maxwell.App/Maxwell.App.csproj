@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    What maxwell-cli and maxwell-tui share: the command line (System.CommandLine), startup, the
+    console commands that don't depend on the chat UI (work, tasks, libraries) and the console
+    rendering they use (stream renderer, Markdown). Maxwell.Agents stays UI-free.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Maxwell.App</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Maxwell.Agents\Maxwell.Agents.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" Version="2.0.13" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- An application layer, not a public library: the front ends and the tests use its internals. -->
+    <InternalsVisibleTo Include="maxwell-cli" />
+    <InternalsVisibleTo Include="maxwell-tui" />
+    <InternalsVisibleTo Include="Maxwell.Agents.Tests" />
+  </ItemGroup>
+
+</Project>
