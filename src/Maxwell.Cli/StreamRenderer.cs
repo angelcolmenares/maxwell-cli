@@ -136,12 +136,23 @@ internal sealed class StreamRenderer(string agentName)
         }
     }
 
-    /// <summary>Call when the turn ends (normally or not): closes a still-running activity line and the last text line.</summary>
-    public void EndTurn()
+    /// <summary>
+    /// Call when the turn ends (normally or not): closes a still-running activity line and the last
+    /// text line. <paramref name="interrupted"/>: the user stopped it - say so where it stopped.
+    /// </summary>
+    public void EndTurn(bool interrupted = false)
     {
         if (_activity is not null)
         {
-            StopActivity(_activityCallId, "  … interrupted", ConsoleColor.Yellow);
+            StopActivity(_activityCallId, "  ⏹ interrupted", ConsoleColor.Yellow);
+        }
+        else if (interrupted)
+        {
+            lock (_consoleLock)
+            {
+                EnsureLineStart();
+                WriteLine("  ⏹ interrupted", ConsoleColor.Yellow);
+            }
         }
 
         lock (_consoleLock)

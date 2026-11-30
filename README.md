@@ -21,6 +21,7 @@ maxwell/
 - [On-disk layout](#on-disk-layout)
 - [Skills](#skills): [SkillSmith](#skillsmith), [AgentSmith](#agentsmith), [Built-in skills](#built-in-skills)
 - **[Browsing and searching the web](#browsing-and-searching-the-web)**: [Quick start](#quick-start), [`web-browser`](#the-web-browser-skill), [`web-search`](#the-web-search-skill), [Setting up SearXNG](#setting-up-searxng)
+- [Stopping and exiting](#stopping-and-exiting)
 - [What you see while an agent works](#what-you-see-while-an-agent-works)
 - [Attaching files with `@`](#attaching-files-with-)
 - [Libraries](#libraries) (runnable scripts agents can discover and use)
@@ -403,6 +404,16 @@ service restrict automated queries: fine for light personal use, but worth knowi
   instructions, but it has no `bash`, so it can't copy skill folders: do that step by hand.)
 - **Only for one project.** Put the folder in the project's `.maxwell/skills/<AgentName>/`
   instead (both locations are checked).
+
+## Stopping and exiting
+
+- **Esc** or **Ctrl+C** while the agent works stops that turn - the model's answer, a running
+  tool or library script (its process is killed), or a document conversion - and gives you the
+  prompt back. What it had said so far stays in the session, marked `[interrupted]`.
+- **Ctrl+C** at the prompt drops what you typed; on an empty prompt it exits, like `/exit`.
+- A second Ctrl+C while a turn is still stopping exits right away (for a tool that won't stop).
+- `/exit`, `/quit`, `/q`, `exit`, `quit` and `:q` end the chat; so does Ctrl+D on an empty prompt.
+- Keys typed while the agent works aren't echoed into its answer; they're waiting in the next prompt.
 
 ## What you see while an agent works
 

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Maxwell.Agents.Attachments;
 
 namespace Maxwell.Cli;
@@ -17,6 +18,9 @@ internal sealed class LineEditor
 
     private readonly LineEditorState _state;
 
+    // Keys typed while the agent was busy (collected by TurnKeyWatcher), replayed into the next prompt.
+    private readonly ConcurrentQueue<ConsoleKeyInfo> _typeAhead = new();
+
     // Where the editable text starts on screen (right after the prompt) and how many cells the
     // last draw used, so a shorter redraw can blank the leftovers.
     private int _originLeft;
@@ -34,6 +38,9 @@ internal sealed class LineEditor
     }
 
     public static bool IsInteractive => !Console.IsInputRedirected && !Console.IsOutputRedirected;
+
+    /// <summary>Queues a key typed while no prompt was showing; the next <see cref="ReadLine"/> starts with it.</summary>
+    public void EnqueueTypeAhead(ConsoleKeyInfo key) => _typeAhead.Enqueue(key);
 
     /// <summary>Shows <paramref name="prompt"/> and reads one line; null at end of input (Ctrl+D / closed stdin).</summary>
     public string? ReadLine(string prompt)
@@ -62,13 +69,36 @@ internal sealed class LineEditor
         _state.Reset();
         StartAtCursor();
 
+        // While editing, Ctrl+C is a key (drop the line / exit on an empty one), not a signal that
+        // kills the process. Restored before the agent runs, when Ctrl+C means "stop the turn".
+        var treatControlCAsInput = Console.TreatControlCAsInput;
+        Console.TreatControlCAsInput = true;
+        try
+        {
+            return ReadKeys(prompt);
+        }
+        finally
+        {
+            Console.TreatControlCAsInput = treatControlCAsInput;
+        }
+    }
+
+    private string? ReadKeys(string prompt)
+    {
         while (true)
         {
-            var key = Console.ReadKey(intercept: true);
+            var key = _typeAhead.TryDequeue(out var early) ? early : Console.ReadKey(intercept: true);
             var result = _state.Handle(key);
 
             switch (result.Action)
             {
+                case EditAction.CancelLine:
+                    MoveCursorTo(_drawnLength);
+                    Console.ForegroundColor = ConsoleColor.DarkGray;
+                    Console.WriteLine("^C");
+                    Console.ResetColor();
+                    return string.Empty;
+
                 case EditAction.Submit:
                     MoveCursorTo(_state.Text.Length);
                     Console.WriteLine();

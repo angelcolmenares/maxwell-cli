@@ -26,7 +26,14 @@ internal sealed class ConsoleLibraryApprover(StreamRenderer renderer) : ILibrary
             return Task.FromResult(false);
         }
 
-        return Task.FromResult(renderer.Interrupt(() => Ask(request)));
+        // The turn's key watcher stops reading while we ask (it holds the same gate when it reads).
+        return Task.FromResult(renderer.Interrupt(() =>
+        {
+            lock (ConsoleInput.Gate)
+            {
+                return Ask(request);
+            }
+        }));
     }
 
     private static bool Ask(LibraryApprovalRequest request)
