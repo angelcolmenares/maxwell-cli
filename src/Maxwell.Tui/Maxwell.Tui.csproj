@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- maxwell-tui: a full-screen front end (Terminal.Gui v2) over the same sessions, agents and
+       command line as maxwell-cli. A trial: see README "maxwell-tui (preview)". -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Maxwell.Tui</RootNamespace>
+    <AssemblyName>maxwell-tui</AssemblyName>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>maxwell-tui</ToolCommandName>
+    <PackageOutputPath>./nupkg</PackageOutputPath>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Maxwell.Agents\Maxwell.Agents.csproj" />
+    <ProjectReference Include="..\Maxwell.App\Maxwell.App.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Terminal.Gui" Version="2.4.17" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Maxwell.Agents.Tests" />
+  </ItemGroup>
+
+</Project>

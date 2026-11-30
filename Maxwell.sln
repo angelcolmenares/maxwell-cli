@@ -8,6 +8,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Maxwell.Cli", "src\Maxwell.
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Maxwell.App", "src\Maxwell.App\Maxwell.App.csproj", "{2A0C1E2B-6E7B-4A6D-9D1E-444444444444}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Maxwell.Tui", "src\Maxwell.Tui\Maxwell.Tui.csproj", "{2A0C1E2B-6E7B-4A6D-9D1E-555555555555}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Maxwell.Agents.Tests", "tests\Maxwell.Agents.Tests\Maxwell.Agents.Tests.csproj", "{2A0C1E2B-6E7B-4A6D-9D1E-333333333333}"
 EndProject
 Global
@@ -32,6 +34,10 @@ Global
 		{2A0C1E2B-6E7B-4A6D-9D1E-444444444444}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{2A0C1E2B-6E7B-4A6D-9D1E-444444444444}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{2A0C1E2B-6E7B-4A6D-9D1E-444444444444}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2A0C1E2B-6E7B-4A6D-9D1E-555555555555}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2A0C1E2B-6E7B-4A6D-9D1E-555555555555}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2A0C1E2B-6E7B-4A6D-9D1E-555555555555}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2A0C1E2B-6E7B-4A6D-9D1E-555555555555}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
