@@ -25,7 +25,16 @@ namespace Maxwell.Agents.Providers;
 /// </summary>
 public sealed class OpenAIAgentProvider : IAgentProvider
 {
-    public AIAgent CreateAgent(ConnectionConfig connection, AgentConfig agentConfig, string instructions, IList<AITool>? tools = null)
+    public AIAgent CreateAgent(ConnectionConfig connection, AgentConfig agentConfig, string instructions, IList<AITool>? tools = null) =>
+        CreateAgent(connection, agentConfig, instructions, tools, decorateChatClient: null);
+
+    /// <inheritdoc />
+    public AIAgent CreateAgent(
+        ConnectionConfig connection,
+        AgentConfig agentConfig,
+        string instructions,
+        IList<AITool>? tools,
+        Func<IChatClient, IChatClient>? decorateChatClient)
     {
         if (string.IsNullOrWhiteSpace(connection.Options.Endpoint))
         {
@@ -46,6 +55,10 @@ public sealed class OpenAIAgentProvider : IAgentProvider
             Instructions = instructions,
             Tools = tools ?? [],
             ClientType = ParseClientType(agentConfig.ClientType),
+
+            // The toolkit builds the OpenAI client and hands it here; the agent then adds the
+            // function-calling loop on top, so the decorator sees each individual model call.
+            ClientFactory = decorateChatClient,
         };
 
         return factory.CreateAgent(options);

@@ -1,5 +1,6 @@
 using Maxwell.Agents;
 using Maxwell.Agents.Attachments;
+using Maxwell.Agents.Context;
 using Microsoft.Extensions.AI;
 using Maxwell.App.Rendering;
 
@@ -62,12 +63,30 @@ internal static class ChatConsole
                 continue;
             }
 
-            if (!await RunTurnAsync(service, session, trimmed, renderer, editor))
+            if (trimmed is "/context")
+            {
+                PrintContextReport(service.GetContextReport(session));
+                continue;
+            }
+
+            if (trimmed is "/compact")
+            {
+                if (await RunTurnAsync(token => service.CompactAsync(session, token), renderer, editor))
+                {
+                    PrintContextLine(session);
+                }
+
+                Console.WriteLine();
+                continue;
+            }
+
+            if (!await RunTurnAsync(token => service.StreamAsync(session, trimmed, token), renderer, editor))
             {
                 continue; // interrupted: no usage line
             }
 
             PrintUsage(session);
+            PrintContextLine(session);
             Console.WriteLine();
         }
 
@@ -141,7 +160,7 @@ internal static class ChatConsole
     /// real, as an escape hatch. Returns false when the turn was interrupted.
     /// </summary>
     private static async Task<bool> RunTurnAsync(
-        MaxwellSessionService service, ActiveSession session, string prompt, StreamRenderer renderer, LineEditor editor)
+        Func<CancellationToken, IAsyncEnumerable<StreamEvent>> run, StreamRenderer renderer, LineEditor editor)
     {
         using var turn = new CancellationTokenSource();
 
@@ -170,7 +189,7 @@ internal static class ChatConsole
         var watcher = TurnKeyWatcher.Start(editor, onEscape: Interrupt);
         try
         {
-            await foreach (var streamEvent in service.StreamAsync(session, prompt, turn.Token))
+            await foreach (var streamEvent in run(turn.Token))
             {
                 renderer.Handle(streamEvent);
             }
@@ -211,6 +230,7 @@ internal static class ChatConsole
         Console.WriteLine("Type /exit (or /quit, /q, exit) to end the chat - or Ctrl+C on an empty prompt.");
         Console.WriteLine("Esc or Ctrl+C stops the agent mid-answer. Attach files with @path (Tab completes, or @\"path with spaces\").");
         Console.WriteLine("/verbose shows each tool's output; /markdown switches answer formatting off/on.");
+        Console.WriteLine("/context shows how full the model's context is; /compact summarizes older turns to free it.");
         Console.WriteLine(session.Permissions.AllowAll
             ? "Permissions: off (--allow-all) - bash/write/edit run without asking."
             : "bash/write/edit ask first unless your rules allow them; /permissions shows them.");
@@ -224,7 +244,11 @@ internal static class ChatConsole
                 StreamRenderer.WriteLine(toolLine, toolColor);
             }
 
-            if (turn.Role == "user")
+            if (turn.Role == Maxwell.Agents.Models.ChatTurnRecord.CompactionRole)
+            {
+                StreamRenderer.WriteLine($"  ── {turn.Content} ──", ConsoleColor.DarkGray);
+            }
+            else if (turn.Role == "user")
             {
                 Console.WriteLine($"you> {turn.Content}");
             }
@@ -270,12 +294,7 @@ internal static class ChatConsole
         Console.WriteLine(
             $"[tokens] this turn — in: {Format(turnUsage.InputTokenCount)}, " +
             $"out: {Format(turnUsage.OutputTokenCount)}, " +
-            $"total: {Format(turnUsage.TotalTokenCount)}" +
-            // For a stateful chat, this turn's input already includes the whole
-            // prior conversation, so it's a reasonable stand-in for "how full is
-            // the context window right now" (exact only if the model doesn't
-            // trim/summarize older turns itself).
-            $"  |  context so far (≈): {Format(turnUsage.InputTokenCount)}");
+            $"total: {Format(turnUsage.TotalTokenCount)}");
 
         if (cumulative is not null)
         {
@@ -298,4 +317,64 @@ internal static class ChatConsole
     }
 
     private static string Format(long? value) => value?.ToString() ?? "?";
+
+    /// <summary>
+    /// "[context] 23.4k / 32k (73%)" after each turn - yellow once it reaches the compaction threshold,
+    /// with what happens next.
+    /// </summary>
+    private static void PrintContextLine(ActiveSession session)
+    {
+        if (session.Record.ContextTokens is not { } used)
+        {
+            return;
+        }
+
+        var settings = session.Context;
+        var line = $"[context] {ContextFormat.Usage(used, settings.ContextWindow)}";
+        if (settings.ContextWindow is null)
+        {
+            StreamRenderer.WriteLine($"{line}  (window size unknown - set \"contextWindow\" in agents.json)", ConsoleColor.DarkGray);
+        }
+        else if (settings.IsNearlyFull(used))
+        {
+            StreamRenderer.WriteLine(
+                settings.AutoCompact
+                    ? $"{line} - nearly full: older turns will be compacted before your next message"
+                    : $"{line} - nearly full: /compact summarizes older turns",
+                ConsoleColor.Yellow);
+        }
+        else
+        {
+            StreamRenderer.WriteLine(line, ConsoleColor.DarkGray);
+        }
+    }
+
+    private static void PrintContextReport(ContextReport report)
+    {
+        var settings = report.Settings;
+        var window = settings.ContextWindow is { } size
+            ? $"{ContextFormat.Tokens(size)} tokens"
+            : "unknown (the server didn't say; set \"contextWindow\" in agents.json)";
+        StreamRenderer.WriteLine($"  window:   {window}", null);
+        StreamRenderer.WriteLine(
+            report.TokensInUse is { } used
+                ? $"  in use:   {ContextFormat.Usage(used, settings.ContextWindow)}  (last reply, as counted by the server)"
+                : "  in use:   not known yet (after the first reply)",
+            null);
+        StreamRenderer.WriteLine(
+            $"  history:  {report.Messages} messages, {report.UserTurns} turns{(report.HasSummary ? ", starting with a summary of earlier turns" : "")}",
+            null);
+        StreamRenderer.WriteLine(
+            $"            ≈{ContextFormat.Tokens(report.ConversationTokens)} conversation, ≈{ContextFormat.Tokens(report.ToolTokens)} tool calls and results, ≈{ContextFormat.Tokens(report.AttachmentTokens)} attachments",
+            ConsoleColor.DarkGray);
+        StreamRenderer.WriteLine(
+            "            (the rest is the agent's instructions and tool definitions)",
+            ConsoleColor.DarkGray);
+        var threshold = $"{settings.CompactAt * 100:0}%";
+        StreamRenderer.WriteLine(
+            settings.AutoCompact
+                ? $"  compacts automatically at {threshold}, keeping the last {settings.KeepTurns} turns; /compact does it now"
+                : $"  automatic compaction is off (warns at {threshold}); /compact summarizes older turns",
+            ConsoleColor.DarkGray);
+    }
 }

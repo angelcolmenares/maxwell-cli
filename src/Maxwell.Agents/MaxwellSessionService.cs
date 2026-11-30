@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Channels;
 using Maxwell.Agents.Attachments;
+using Maxwell.Agents.Context;
 using Maxwell.Agents.Hooks;
 using Maxwell.Agents.Libraries;
 using Maxwell.Agents.Models;
@@ -68,6 +69,18 @@ public sealed class ActiveSession
 
     /// <summary>Carries this session's tool start/end events into the running turn's stream.</summary>
     internal ToolActivityRelay ToolActivity { get; init; } = new();
+
+    /// <summary>The context window and how compaction behaves for this session.</summary>
+    public ContextSettings Context { get; init; } = new(ContextWindow: null);
+
+    /// <summary>Trims old tool output mid-turn when a request would overflow the window.</summary>
+    internal ContextGuard ContextGuard { get; init; } = new(contextWindow: null);
+
+    /// <summary>
+    /// Set when automatic compaction found nothing to compact: don't try again (and show "compacting…"
+    /// on every message) until the context has grown past this.
+    /// </summary>
+    internal long? AutoCompactRetryAbove { get; set; }
 }
 
 /// <summary>
@@ -285,8 +298,18 @@ public sealed class MaxwellSessionService
             instructions = $"{instructions}\n\n{BuildToolDiscoverySection(wrappedCatalog)}";
         }
 
+        // The window: agents.json's contextWindow, else whatever the llama.cpp server says (unknown for other servers).
+        var contextWindow = agentConfig.ContextWindow is > 0
+            ? agentConfig.ContextWindow
+            : string.IsNullOrWhiteSpace(connectionConfig.Options.Endpoint)
+                ? null
+                : await ContextWindowProbe.ProbeAsync(connectionConfig.Options.Endpoint, connectionConfig.Options.ApiKey);
+        var contextGuard = new ContextGuard(contextWindow);
+
         var provider = _providers.Resolve(connectionConfig.ClientType);
-        var agent = provider.CreateAgent(connectionConfig, agentConfig, instructions, tools);
+        var agent = provider.CreateAgent(
+            connectionConfig, agentConfig, instructions, tools,
+            decorateChatClient: inner => new ContextGuardChatClient(inner, contextGuard));
 
         AgentSession agentSession;
         SessionRecord record;
@@ -327,7 +350,71 @@ public sealed class MaxwellSessionService
             AttachmentOptions = new AttachmentOptions { SupportsImages = agentConfig.SupportsImages ?? true },
             ToolActivity = toolActivity,
             Permissions = permissions,
+            Context = ContextSettings.From(agentConfig, contextWindow),
+            ContextGuard = contextGuard,
         };
+    }
+
+    /// <summary>
+    /// <c>/compact</c>: summarizes the conversation's older turns (keeping the last few word for word) and
+    /// trims old tool output, then saves the session. Reports <see cref="ContextCompacting"/> then
+    /// <see cref="ContextCompacted"/>.
+    /// </summary>
+    public async IAsyncEnumerable<StreamEvent> CompactAsync(
+        ActiveSession session,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        yield return new ContextCompacting(Automatic: false);
+        var outcome = await CompactCoreAsync(session, alwaysSummarize: true, cancellationToken);
+        yield return new ContextCompacted(outcome, Automatic: false);
+    }
+
+    /// <summary>What <c>/context</c> shows: the window, how full it is and what's in it.</summary>
+    public ContextReport GetContextReport(ActiveSession session) =>
+        ContextReport.Build(session.Context, session.Record.ContextTokens, ModelHistory(session));
+
+    private static List<ChatMessage> ModelHistory(ActiveSession session) =>
+        session.Session.TryGetInMemoryChatHistory(out var history) && history is not null ? history : [];
+
+    private static bool ShouldAutoCompact(ActiveSession session) =>
+        session.Context.AutoCompact
+        && session.Context.ContextWindow is not null
+        && (session.Context.IsNearlyFull(session.Record.ContextTokens) || session.ContextGuard.TrimmedSinceCompaction)
+        && !(session.AutoCompactRetryAbove is { } retryAbove && (session.Record.ContextTokens ?? 0) <= retryAbove);
+
+    private async Task<CompactionOutcome> CompactCoreAsync(ActiveSession session, bool alwaysSummarize, CancellationToken cancellationToken)
+    {
+        var history = ModelHistory(session);
+        var compactor = new ContextCompactor(session.Agent.GetService<IChatClient>()
+                                             ?? throw new InvalidOperationException("this agent has no chat client to summarize with"))
+        {
+            KeepTurns = session.Context.KeepTurns,
+        };
+
+        var (compacted, outcome) = await compactor.CompactAsync(
+            history, session.Record.ContextTokens, session.Context.ContextWindow, alwaysSummarize, cancellationToken);
+
+        if (!outcome.Changed)
+        {
+            session.AutoCompactRetryAbove = (session.Record.ContextTokens ?? 0) + (session.Context.ContextWindow ?? 0) / 20;
+            return outcome;
+        }
+
+        session.Session.SetInMemoryChatHistory(compacted);
+        session.Record.ContextTokens = outcome.TokensAfter;
+        session.ContextGuard.TrimmedSinceCompaction = false;
+        session.AutoCompactRetryAbove = null;
+
+        // The transcript keeps every turn; this marker shows where the model's view was compacted.
+        session.Record.Turns.Add(new ChatTurnRecord
+        {
+            Role = ChatTurnRecord.CompactionRole,
+            Content = $"context compacted: {ContextFormat.Describe(outcome)}",
+            Timestamp = DateTimeOffset.UtcNow,
+        });
+        session.Record.SerializedThread = await session.Agent.SerializeSessionAsync(session.Session, cancellationToken: cancellationToken);
+        _sessions.SaveRecord(session.ProjectId, session.Record);
+        return outcome;
     }
 
     /// <summary>
@@ -435,6 +522,14 @@ public sealed class MaxwellSessionService
 
         userMessage = await _hooks.RunUserPromptAsync(hookSession, userMessage, cancellationToken);
 
+        // The last reply left the context nearly full (or a request had to be trimmed): compact before sending more.
+        if (ShouldAutoCompact(session))
+        {
+            yield return new ContextCompacting(Automatic: true);
+            var outcome = await CompactCoreAsync(session, alwaysSummarize: false, cancellationToken);
+            yield return new ContextCompacted(outcome, Automatic: true);
+        }
+
         // @file references are expanded after the hooks run, so a hook can still add/strip them.
         var parsed = AttachmentParser.Parse(userMessage, _paths.WorkingRoot);
         if (parsed.Missing.Count > 0)
@@ -493,6 +588,11 @@ public sealed class MaxwellSessionService
         var channel = Channel.CreateUnbounded<StreamEvent>(new UnboundedChannelOptions { SingleReader = true });
         using var pumpCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         session.ToolActivity.Attach(channel.Writer);
+        session.ContextGuard.Trimmed = (before, after) => channel.Writer.TryWrite(new ContextTrimmed(before, after));
+
+        // Usage of the last model call alone: a turn with tool calls makes several calls, and their sum
+        // would count the conversation several times over.
+        UsageDetails? lastCallUsage = null;
 
         var pump = Task.Run(async () =>
         {
@@ -506,6 +606,10 @@ public sealed class MaxwellSessionService
                     {
                         switch (content)
                         {
+                            case UsageContent usageContent:
+                                lastCallUsage = usageContent.Details;
+                                break;
+
                             case TextReasoningContent { Text.Length: > 0 } reasoningContent:
                                 timeToFirstTokenSeconds ??= stopwatch.Elapsed.TotalSeconds;
                                 reasoning.Append(reasoningContent.Text);
@@ -560,6 +664,7 @@ public sealed class MaxwellSessionService
         finally
         {
             session.ToolActivity.Detach();
+            session.ContextGuard.Trimmed = null;
 
             // The caller stopped early (break / exception / cancellation): stop the agent too.
             if (!pump.IsCompleted)
@@ -630,6 +735,12 @@ public sealed class MaxwellSessionService
         {
             session.Record.CumulativeUsage ??= new UsageDetails();
             session.Record.CumulativeUsage.Add(usage);
+        }
+
+        if (lastCallUsage is not null)
+        {
+            session.Record.ContextTokens = lastCallUsage.TotalTokenCount
+                                           ?? (lastCallUsage.InputTokenCount ?? 0) + (lastCallUsage.OutputTokenCount ?? 0);
         }
 
         session.Record.SerializedThread = await session.Agent.SerializeSessionAsync(session.Session);

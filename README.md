@@ -27,6 +27,7 @@ maxwell/
 - [Permissions](#permissions) (asking before bash, write and edit)
 - [Stopping and exiting](#stopping-and-exiting)
 - [What you see while an agent works](#what-you-see-while-an-agent-works)
+- [The context window](#the-context-window) (`/context`, `/compact`, automatic compaction)
 - [Attaching files with `@`](#attaching-files-with-)
 - [Libraries](#libraries) (runnable scripts agents can discover and use)
 - [Tasks and `maxwell-cli work`](#tasks-and-maxwell-cli-work)
@@ -81,7 +82,8 @@ intact on Windows too. If no bash is found, the tool's error says how to fix it.
 
 In the chat: `/exit` (or `/quit`, `/q`) ends it, Esc or Ctrl+C stops the agent mid-answer,
 `@path` attaches a file (Tab completes), `/permissions`, `/verbose` and `/markdown` change
-what is asked and shown.
+what is asked and shown, `/context` shows how full the model's context is and `/compact`
+frees it.
 
 ## On-disk layout
 
@@ -536,9 +538,67 @@ support itself; Windows Terminal and VS Code's terminal have it already.
 
 For code using `Maxwell.Agents` directly: `MaxwellSessionService.StreamAsync` yields
 `StreamEvent`s - `StreamChunk` (answer or reasoning text), `AttachmentsMissing`,
-`AttachmentLoading` / `AttachmentLoaded`, and `ToolCallStarted` / `ToolCallCompleted`, which
-are reported live from the tool wrapper while the tool runs. `IWorkObserver.OnEvent` receives
-the same events during `maxwell-cli work`.
+`AttachmentLoading` / `AttachmentLoaded`, `ToolCallStarted` / `ToolCallCompleted`, which
+are reported live from the tool wrapper while the tool runs, and `ContextCompacting` /
+`ContextCompacted` / `ContextTrimmed` (see [The context window](#the-context-window)).
+`IWorkObserver.OnEvent` receives the same events during `maxwell-cli work`.
+
+## The context window
+
+A model only sees so much: llama.cpp's `-c`/`--ctx-size` (per slot). Everything in a session -
+the agent's instructions and tools, every message, every tool result - has to fit, and a long
+session eventually wouldn't. Maxwell keeps track and makes room.
+
+**How full it is.** After each reply:
+
+```
+[context] 23.4k / 32.8k (71%)
+```
+
+That's the last model call as the server counted it (prompt + reply). The window size comes from
+the llama.cpp server (`GET /props`, sent with the connection's `apiKey`, so servers started with
+`--api-key` answer too); for servers that don't have that endpoint, or to make Maxwell
+treat the window as smaller, set `"contextWindow": 32768` in the agent's `agents.json` entry.
+From 80% the line turns yellow. `/context` shows the details - what's in the history, and how much
+of it is conversation, tool calls and results, or attachments.
+
+**Making room.** Before your next message, once the last reply reached 80%, Maxwell compacts:
+
+```
+you> and now the tests?
+  ✓ context compacted: 27.9k → ≈11.2k tokens (6 older turns summarized, last 4 kept)
+```
+
+1. First the bulky parts are trimmed: old tool output (whole files, long command output), long
+   tool arguments (a file passed to `write`) and old `@file` attachments keep their first few
+   lines and a note saying how much was cut. The conversation itself isn't touched, and the latest
+   turn only if the rest isn't enough.
+2. If the context is still over half full, the model summarizes the older turns - goals, decisions,
+   facts, paths, commands and outcomes, what's pending - and the summary replaces them. The last 4
+   turns are kept word for word.
+
+`/compact` does both steps right away (it always summarizes). Esc stops a compaction; the history
+is then left as it was. Only the model's view is compacted: the session file keeps the full
+transcript, and a resumed session shows where it was compacted
+(`── context compacted: … ──`).
+
+**Within one turn.** An agent working through many tool calls (typical in `maxwell-cli work`) can
+fill the window before the turn ends. When a request would go past 85% of the window, the output
+of its older tool calls is trimmed for that request (the last two tool calls stay whole) and a
+line says so: `✂ trimmed old tool output to fit the context window (≈31k → 22k)`. Nothing is
+summarized or dropped mid-turn; the history is compacted before the next message.
+
+Per agent, in `agents.json`:
+
+| Setting | Default | |
+|---|---|---|
+| `contextWindow` | from the server | The window in tokens. |
+| `autoCompact` | `true` | `false`: only warn; `/compact` still works. |
+| `compactAt` | `0.8` | How full (0.1-0.95) before compacting or warning. |
+| `compactKeepTurns` | `4` | Recent turns kept word for word (1-20). |
+
+The `[tokens]` lines still show each turn's and the session's total usage; a turn with tool calls
+makes several model calls, so its input total is larger than the context it used.
 
 ## Attaching files with `@`
 
