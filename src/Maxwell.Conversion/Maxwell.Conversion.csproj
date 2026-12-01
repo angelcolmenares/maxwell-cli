@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Documents → Markdown for the model: Word, PowerPoint, Excel, HTML, EPUB, notebooks, zip.
+    Depends on nothing else in Maxwell; Maxwell.Agents uses it for @file attachments and the read tool.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Maxwell.Conversion</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Maxwell.Conversion.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Excel, including the old binary .xls (MIT, no dependencies). -->
+    <PackageReference Include="ExcelDataReader" Version="3.9.0" />
+    <!-- HTML → Markdown (MIT; brings AngleSharp, also used to read HTML with its charset). -->
+    <PackageReference Include="ReverseMarkdown" Version="6.3.1" />
+  </ItemGroup>
+
+</Project>

@@ -44,7 +44,7 @@ jobs:
       - name: Test
         run: >
           dotnet test Maxwell.sln --configuration Release --no-build
-          --logger "trx;LogFileName=test-results.trx"
+          --logger "trx;LogFilePrefix=test-results"
           --results-directory TestResults
 
       - name: Upload test results

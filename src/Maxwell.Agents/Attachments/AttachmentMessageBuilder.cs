@@ -47,7 +47,7 @@ public static class AttachmentMessageBuilder
     {
         var source = attachment.Kind switch
         {
-            AttachmentKind.Converted => " converted=\"markitdown\"",
+            AttachmentKind.Converted => $" converted=\"{attachment.Converter ?? LoadedAttachment.BuiltInConverter}\"",
             AttachmentKind.Directory => " type=\"directory-listing\"",
             _ => string.Empty,
         };

@@ -13,8 +13,11 @@ maxwell/
     Maxwell.App/       what the front ends share: the command line (System.CommandLine), startup, the
                        `work`, `tasks` and `libraries` commands, console rendering (Markdown, tool activity)
     Maxwell.Cli/       maxwell-cli: the console chat (line editor, prompts, Ctrl+C/Esc handling)
+    Maxwell.Conversion/ documents → Markdown for the model (Word, PowerPoint, Excel, HTML, EPUB,
+                       notebooks, zip); used by attachments and the read tool, depends on nothing in Maxwell
   tests/
-    Maxwell.Agents.Tests/   xunit tests
+    Maxwell.Agents.Tests/       xunit tests
+    Maxwell.Conversion.Tests/   the converters, with sample documents and their expected Markdown
     skill-scripts/          Node tests for the web-search skill's scripts
 ```
 
@@ -461,7 +464,9 @@ rules don't allow, the chat asks:
 - **Read-only commands never ask:** `ls`, `cat`, `head`, `grep`, `find` (without `-delete`/`-exec`),
   `git status/log/diff/show/blame/branch`, `--version`... unless they redirect output into a file.
 - A command line is judged by its parts: in `git status && rm -rf build` both must be allowed,
-  including commands inside `$(...)` and backticks.
+  including commands inside `$(...)` and backticks. A heredoc's body is the command's input, not
+  commands: for `python3 - <<'EOF'` ... `EOF` the command is `python3` (the prompt shows the whole
+  script). Unless the delimiter is quoted, `$(...)` inside the body still counts, since bash runs it.
 
 **Rules** are `tool` or `tool(pattern)`. For bash the pattern is matched against each command
 (`*` = anything); for write/edit against the file path relative to the project (`*` = within a
@@ -639,13 +644,16 @@ What happens depends on the file:
 | File | How it reaches the model |
 | --- | --- |
 | `.png .jpg .jpeg .gif .webp .bmp` | Sent **natively** as an image part (`image_url` data URI on llama.cpp's `/v1/chat/completions`) |
-| `.pdf .docx .pptx .xlsx .xls .epub .msg .html .ipynb .zip`, audio | Converted to Markdown with [markitdown](https://github.com/microsoft/markitdown), then inlined |
+| `.docx .pptx .xlsx .xls .xlsb .html .epub .ipynb .zip` | Converted to Markdown **by Maxwell itself**, then inlined (see below) |
+| `.pdf .msg`, audio | Converted by an external tool, if one is installed (see below), then inlined |
 | Any text file (code, `.md`, `.json`, `.csv`, ...) | Inlined as-is (UTF-8, falling back to Latin-1) |
 | A directory | A file listing (skipping `.git`, `bin`, `obj`, `node_modules`, ...) |
-| Unknown binary | markitdown is tried; otherwise it's skipped with a warning |
+| Unknown binary | The external tool is tried; otherwise it's skipped with a warning |
 
 Inlined text is wrapped in `<attachment path="..." media-type="...">...</attachment>` and
-cut at 100,000 characters (the model is told to use its `read` tool for the rest).
+cut at 100,000 characters (the model is told to use its `read` tool for the rest - which works for
+the documents Maxwell converts itself too: `read` on a `.docx` or `.xlsx` returns its Markdown, complete,
+and pages through it like any file).
 Anything that can't be attached is reported both to you (`[attach] ...: skipped - reason`)
 and to the model, so it doesn't pretend to have read it. Expansion happens after the
 `OnUserPromptAsync` hooks run, and works the same in `maxwell-cli work` task descriptions.
@@ -657,8 +665,28 @@ and to the model, so it doesn't pretend to have read it. Expansion happens after
   `llama-server -hf ggml-org/gemma-3-12b-it-GGUF` (downloads the mmproj automatically).
   For a text-only agent set `"supportsImages": false` in its `agents.json` entry and
   `@images` are skipped with a warning instead of the request failing.
-- **Documents**: `pip install 'markitdown[all]'`, so `markitdown` is on PATH. To use a
-  different executable (a venv, `uvx markitdown`, ...) set `MAXWELL_MARKITDOWN` to its path.
+- **Documents**: nothing to install for Word, PowerPoint, Excel, HTML, EPUB, notebooks and zip.
+  For PDF, Outlook `.msg` and audio, install an external converter - either
+  [markitdown](https://github.com/microsoft/markitdown) (`pip install 'markitdown[all]'`) or the
+  .NET [markitdown-dotnet](https://github.com/elbruno/ElBruno.MarkItDotNet)
+  (`dotnet tool install -g ElBruno.MarkItDotNet.Cli`). Maxwell tries `markitdown`, then
+  `markitdown-dotnet`; set `MAXWELL_MARKITDOWN` to use a specific one (a venv, `uvx markitdown`, ...).
+
+**The built-in converters** (no Python, nothing to install):
+
+| Format | What you get |
+| --- | --- |
+| Word `.docx` | Headings (from styles, also localized or custom ones based on a heading), bullet and numbered lists (nested), **bold** / *italic*, links, tables, image descriptions, footnotes and endnotes |
+| PowerPoint `.pptx` | Each slide as `<!-- Slide number: N -->`, its title as a heading, text (indented levels as bullets), tables, picture descriptions and speaker notes |
+| Excel `.xlsx .xlsm .xlsb .xls` | A `## Sheet` table per sheet, first row as header; cells as their last computed value (10 significant digits), dates as ISO dates. For `.xlsx`/`.xlsm`, a summary of the formulas, one line per filled range: `` `B2:B731  =$B$1*A2/100/365` ``. A sheet over 50 rows attaches as its first 30 and last 10 rows plus its size, so one big sheet can't fill the context; `read` on the file gets every row |
+| `.html .htm .xhtml` | GitHub-flavoured Markdown; scripts, styles and base64 images dropped; the page's charset is respected |
+| `.epub` | Title and authors, then each chapter in reading order |
+| `.ipynb` | Markdown cells, code cells in fenced blocks, and their text output (shortened when long) |
+| `.zip` | A `## File: path` section per file, each converted (a `.docx` inside becomes Markdown); up to 100 files and 50 MB, so a zip bomb can't hurt |
+
+The `[attach]` line says which converter ran: `(DOCX → markdown, 309 chars)` for a built-in one,
+`(PDF → markdown via markitdown, ...)` for an external one. When a built-in converter can't read a
+file (damaged, or an unusual variant), the external tool gets a try before the file is skipped.
 
 The transcript in `{sessionId}.json` records which files were attached to each turn; the
 image bytes and converted text themselves are part of the serialized session, so a resumed

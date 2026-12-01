@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
+using Maxwell.Conversion;
 
 namespace Maxwell.Agents.Attachments;
 
@@ -8,10 +10,11 @@ namespace Maxwell.Agents.Attachments;
 /// picking a strategy by extension (and, for unknown extensions, by sniffing the bytes):
 ///
 /// - images (png/jpg/gif/webp/bmp) → raw bytes, sent natively to the vision model;
-/// - documents (pdf/docx/pptx/xlsx/epub/html/...) → Markdown via markitdown;
+/// - documents (docx/pptx/xlsx/xls/epub/html/ipynb/zip) → Markdown with the built-in converters
+///   (<see cref="DocumentConverters"/>); other documents (pdf, msg, audio) → an external markitdown, if installed;
 /// - text files (code, md, json, csv, ...) → inlined as-is;
 /// - directories → a file listing;
-/// - anything else → try markitdown, otherwise <see cref="AttachmentKind.Failed"/>.
+/// - anything else → try the external converter, otherwise <see cref="AttachmentKind.Failed"/>.
 /// </summary>
 public sealed class AttachmentLoader(AttachmentOptions? options = null)
 {
@@ -30,14 +33,21 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         [".bmp"] = "image/bmp",
     };
 
-    // Binary or markup-heavy formats markitdown converts to clean Markdown.
+    // Binary or markup-heavy formats converted to Markdown (built in, or by an external markitdown).
     private static readonly Dictionary<string, string> ConvertibleTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         [".pdf"] = "application/pdf",
         [".docx"] = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        [".docm"] = "application/vnd.ms-word.document.macroEnabled.12",
+        [".dotx"] = "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
         [".pptx"] = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        [".pptm"] = "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
+        [".ppsx"] = "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
         [".xlsx"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        [".xlsm"] = "application/vnd.ms-excel.sheet.macroEnabled.12",
+        [".xlsb"] = "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
         [".xls"] = "application/vnd.ms-excel",
+        [".xhtml"] = "application/xhtml+xml",
         [".epub"] = "application/epub+zip",
         [".msg"] = "application/vnd.ms-outlook",
         [".html"] = "text/html",
@@ -55,7 +65,10 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
     };
 
     /// <summary>What <see cref="LoadAsync"/> is about to do with a reference, for progress messages.</summary>
-    public static string DescribeActivity(AttachmentReference reference)
+    public static string DescribeActivity(AttachmentReference reference) =>
+        DescribeActivity(reference, DocumentConverters.Default);
+
+    internal static string DescribeActivity(AttachmentReference reference, DocumentConverters converters)
     {
         if (Directory.Exists(reference.FullPath))
         {
@@ -66,6 +79,11 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         if (ImageTypes.ContainsKey(extension))
         {
             return "reading image";
+        }
+
+        if (converters.TryGet(extension, out _))
+        {
+            return "converting";
         }
 
         return ConvertibleTypes.ContainsKey(extension) ? "converting with markitdown" : "reading";
@@ -93,9 +111,14 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
                 return Fail(reference, info.Length, $"file is {FormatBytes(info.Length)}, over the {FormatBytes(_options.MaxFileBytes)} limit");
             }
 
+            if (_options.Converters.TryGet(extension, out _))
+            {
+                return await ConvertBuiltInAsync(reference, info, MediaTypeOf(extension), cancellationToken);
+            }
+
             if (ConvertibleTypes.TryGetValue(extension, out var docType))
             {
-                return await ConvertAsync(reference, info, docType, cancellationToken);
+                return await ConvertExternallyAsync(reference, info, docType, cancellationToken);
             }
 
             var bytes = await File.ReadAllBytesAsync(reference.FullPath, cancellationToken);
@@ -104,8 +127,8 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
                 return TextAttachment(reference, AttachmentKind.Text, "text/plain", text, info.Length);
             }
 
-            // Unknown binary: markitdown understands a few more formats than we list; give it a go.
-            return await ConvertAsync(reference, info, "application/octet-stream", cancellationToken);
+            // Unknown binary: an external markitdown understands a few more formats than we list; give it a go.
+            return await ConvertExternallyAsync(reference, info, "application/octet-stream", cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -140,33 +163,81 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         };
     }
 
-    private async Task<LoadedAttachment> ConvertAsync(AttachmentReference reference, FileInfo info, string mediaType, CancellationToken cancellationToken)
+    private static string MediaTypeOf(string extension) =>
+        ConvertibleTypes.TryGetValue(extension, out var mediaType) ? mediaType : "application/octet-stream";
+
+    /// <summary>
+    /// Converts with the built-in converters. If one can't read the file (damaged, or a variant it doesn't
+    /// handle), an external markitdown gets a try before giving up.
+    /// </summary>
+    private async Task<LoadedAttachment> ConvertBuiltInAsync(AttachmentReference reference, FileInfo info, string mediaType, CancellationToken cancellationToken)
     {
-        var (ok, output) = await RunMarkItDownAsync(reference.FullPath, cancellationToken);
-        if (!ok)
+        string markdown;
+        try
         {
-            return Fail(reference, info.Length, output, mediaType);
+            markdown = await _options.Converters.ConvertFileAsync(reference.FullPath, cancellationToken);
+        }
+        catch (DocumentConversionException ex)
+        {
+            var fallback = await ConvertExternallyAsync(reference, info, mediaType, cancellationToken, quietWhenMissing: true);
+            return fallback is { Kind: AttachmentKind.Converted } ? fallback : Fail(reference, info.Length, ex.Message, mediaType);
         }
 
-        if (string.IsNullOrWhiteSpace(output))
+        if (string.IsNullOrWhiteSpace(markdown))
         {
-            return Fail(reference, info.Length, "markitdown produced no text (scanned PDF without OCR, or an unsupported format?)", mediaType);
+            return Fail(reference, info.Length, "the document has no text", mediaType);
         }
 
-        // For formats it doesn't know, markitdown just echoes the raw bytes back - don't feed that to the model.
-        if (!LooksLikeText(output))
-        {
-            return Fail(reference, info.Length, $"unsupported binary format ({(info.Extension.Length > 0 ? info.Extension : "no extension")})", mediaType);
-        }
-
-        return TextAttachment(reference, AttachmentKind.Converted, mediaType, output, info.Length);
+        return TextAttachment(reference, AttachmentKind.Converted, mediaType, markdown, info.Length, LoadedAttachment.BuiltInConverter);
     }
 
-    private async Task<(bool Ok, string Output)> RunMarkItDownAsync(string path, CancellationToken cancellationToken)
+    private async Task<LoadedAttachment> ConvertExternallyAsync(
+        AttachmentReference reference, FileInfo info, string mediaType, CancellationToken cancellationToken, bool quietWhenMissing = false)
+    {
+        var commands = _options.MarkItDownCommand is { } configured ? [configured] : AttachmentOptions.DefaultMarkItDownCommands;
+        foreach (var command in commands)
+        {
+            var (started, ok, output) = await RunMarkItDownAsync(command, reference.FullPath, cancellationToken);
+            if (!started)
+            {
+                continue; // not installed: try the next one
+            }
+
+            if (!ok)
+            {
+                return Fail(reference, info.Length, output, mediaType);
+            }
+
+            if (string.IsNullOrWhiteSpace(output))
+            {
+                return Fail(reference, info.Length, $"{command} produced no text (scanned PDF without OCR, or an unsupported format?)", mediaType);
+            }
+
+            // For formats it doesn't know, markitdown just echoes the raw bytes back - don't feed that to the model.
+            if (!LooksLikeText(output))
+            {
+                return Fail(reference, info.Length, $"unsupported binary format ({(info.Extension.Length > 0 ? info.Extension : "no extension")})", mediaType);
+            }
+
+            return TextAttachment(reference, AttachmentKind.Converted, mediaType, output, info.Length, Path.GetFileNameWithoutExtension(command));
+        }
+
+        var kind = info.Extension.Length > 0 ? $"'{info.Extension}' files" : "files without an extension";
+        return Fail(reference, info.Length,
+            quietWhenMissing
+                ? "no external converter installed to try instead"
+                : $"Maxwell can't convert {kind} by itself. Install markitdown (`pip install 'markitdown[all]'`) or " +
+                  "markitdown-dotnet (`dotnet tool install -g ElBruno.MarkItDotNet.Cli`), or point MAXWELL_MARKITDOWN at a converter" +
+                  (_options.MarkItDownCommand is { } tried ? $" (tried '{tried}')" : string.Empty),
+            mediaType);
+    }
+
+    /// <summary>Runs an external converter. <c>Started</c> is false when the command isn't installed.</summary>
+    private async Task<(bool Started, bool Ok, string Output)> RunMarkItDownAsync(string command, string path, CancellationToken cancellationToken)
     {
         var startInfo = new ProcessStartInfo
         {
-            FileName = _options.MarkItDownCommand,
+            FileName = command,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -185,11 +256,9 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         {
             process.Start();
         }
-        catch (Exception ex)
+        catch (Win32Exception)
         {
-            return (false,
-                $"could not run '{_options.MarkItDownCommand}' ({ex.Message}). Install it with " +
-                "`pip install 'markitdown[all]'` or point MAXWELL_MARKITDOWN at the executable");
+            return (false, false, string.Empty); // not found (or not executable)
         }
 
         using var timeoutCts = new CancellationTokenSource(_options.MarkItDownTimeout);
@@ -206,10 +275,10 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
 
             if (process.ExitCode != 0)
             {
-                return (false, $"markitdown failed (exit {process.ExitCode}): {LastLine(stderr)}");
+                return (true, false, $"{command} failed (exit {process.ExitCode}): {LastLine(stderr)}");
             }
 
-            return (true, stdout);
+            return (true, true, stdout);
         }
         catch (OperationCanceledException)
         {
@@ -220,7 +289,7 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
                 throw;
             }
 
-            return (false, $"markitdown timed out after {_options.MarkItDownTimeout.TotalSeconds:0}s");
+            return (true, false, $"{command} timed out after {_options.MarkItDownTimeout.TotalSeconds:0}s");
         }
     }
 
@@ -286,14 +355,17 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         };
     }
 
-    private LoadedAttachment TextAttachment(AttachmentReference reference, AttachmentKind kind, string mediaType, string text, long size)
+    private LoadedAttachment TextAttachment(AttachmentReference reference, AttachmentKind kind, string mediaType, string text, long size, string? converter = null)
     {
         var truncated = text.Length > _options.MaxTextChars;
         if (truncated)
         {
+            // read shows text files and built-in conversions in full; an external tool's output it can't.
+            var rest = converter is null || converter == LoadedAttachment.BuiltInConverter
+                ? "use the read tool to see the rest"
+                : $"the rest isn't available through the read tool; run {converter} on the file with bash if you need it";
             text = text[.._options.MaxTextChars] +
-                   $"\n\n... [truncated: showing the first {_options.MaxTextChars:N0} of {text.Length:N0} characters; " +
-                   "use the read tool to see the rest]";
+                   $"\n\n... [truncated: showing the first {_options.MaxTextChars:N0} of {text.Length:N0} characters; {rest}]";
         }
 
         return new LoadedAttachment
@@ -304,51 +376,12 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
             Text = text,
             Truncated = truncated,
             SizeBytes = size,
+            Converter = converter,
         };
     }
 
-    /// <summary>Text if the bytes are valid UTF-8 (BOM optional) with no NUL characters; binary otherwise.</summary>
-    internal static bool TryDecodeText(byte[] bytes, out string text)
-    {
-        text = string.Empty;
-        var span = bytes.AsSpan();
-        if (span.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
-        {
-            span = span[3..];
-        }
-
-        if (span.IndexOf((byte)0) >= 0)
-        {
-            return false;
-        }
-
-        try
-        {
-            text = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(span);
-            return true;
-        }
-        catch (DecoderFallbackException)
-        {
-            // Probably Latin-1/Windows-1252 text or a binary format. Accept it as Latin-1 only if it
-            // is overwhelmingly printable, so legacy-encoded text still works but binaries don't.
-            var printable = 0;
-            foreach (var b in span)
-            {
-                if (b is >= 0x20 or (byte)'\n' or (byte)'\r' or (byte)'\t')
-                {
-                    printable++;
-                }
-            }
-
-            if (span.Length > 0 && printable >= span.Length * 0.95)
-            {
-                text = Encoding.Latin1.GetString(span);
-                return true;
-            }
-
-            return false;
-        }
-    }
+    /// <summary>See <see cref="TextBytes.TryDecode"/>.</summary>
+    internal static bool TryDecodeText(byte[] bytes, out string text) => TextBytes.TryDecode(bytes, out text);
 
     private static bool LooksLikeText(string text)
     {
@@ -386,10 +419,5 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         return lines.Length == 0 ? "(no error output)" : lines[^1];
     }
 
-    public static string FormatBytes(long bytes) => bytes switch
-    {
-        < 1024 => $"{bytes} B",
-        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KB",
-        _ => $"{bytes / (1024.0 * 1024):0.#} MB",
-    };
+    public static string FormatBytes(long bytes) => TextBytes.FormatSize(bytes);
 }

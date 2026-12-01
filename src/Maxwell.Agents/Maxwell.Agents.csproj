@@ -35,4 +35,9 @@
     <PackageReference Include="AgentSkillsDotNet" Version="*" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Documents → Markdown, for @file attachments and the read tool. -->
+    <ProjectReference Include="..\Maxwell.Conversion\Maxwell.Conversion.csproj" />
+  </ItemGroup>
+
 </Project>
