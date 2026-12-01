@@ -83,12 +83,13 @@ public sealed class AttachmentTests : IDisposable
     }
 
     [Fact]
-    public async Task Load_Pdf_WithoutMarkItDown_FailsWithInstallHint()
+    public async Task Load_DamagedPdf_SaysWhy()
     {
+        // PDFs are converted built in now; a broken one fails with the reason (no external tool to fall back on here).
         File.WriteAllBytes(Path.Combine(_root, "report.pdf"), "%PDF-1.4"u8.ToArray());
         var attachment = await LoadAsync("@report.pdf", new AttachmentOptions { MarkItDownCommand = "maxwell-no-such-markitdown" });
         Assert.Equal(AttachmentKind.Failed, attachment.Kind);
-        Assert.Contains("markitdown", attachment.Error);
+        Assert.Contains("report.pdf isn't a PDF Maxwell can read", attachment.Error);
     }
 
     [Fact]

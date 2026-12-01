@@ -53,9 +53,9 @@ public sealed class AttachmentConversionTests : IDisposable
     [Fact]
     public async Task FormatsWithoutABuiltInConverter_PointAtBothExternalTools()
     {
-        await File.WriteAllBytesAsync(Path.Combine(_dir, "scan.pdf"), [0x25, 0x50, 0x44, 0x46, 0x00, 0x01]);
+        await File.WriteAllBytesAsync(Path.Combine(_dir, "mail.msg"), [0xD0, 0xCF, 0x11, 0xE0, 0x00, 0x01]);
 
-        var attachment = await Load("scan.pdf");
+        var attachment = await Load("mail.msg");
 
         Assert.Equal(AttachmentKind.Failed, attachment.Kind);
         Assert.Contains("pip install 'markitdown[all]'", attachment.Error, StringComparison.Ordinal);
@@ -75,13 +75,13 @@ public sealed class AttachmentConversionTests : IDisposable
         var fake = Path.Combine(_dir, "fake-markitdown");
         await File.WriteAllTextAsync(fake, "#!/bin/sh\necho \"# converted $(basename \"$1\")\"\n");
         File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        await File.WriteAllBytesAsync(Path.Combine(_dir, "scan.pdf"), [0x25, 0x50, 0x44, 0x46, 0x00]);
+        await File.WriteAllBytesAsync(Path.Combine(_dir, "mail.msg"), [0xD0, 0xCF, 0x11, 0xE0, 0x00]);
 
-        var attachment = await Load("scan.pdf", new AttachmentOptions { MarkItDownCommand = fake });
+        var attachment = await Load("mail.msg", new AttachmentOptions { MarkItDownCommand = fake });
 
         Assert.Equal(AttachmentKind.Converted, attachment.Kind);
         Assert.Equal("fake-markitdown", attachment.Converter);
-        Assert.Equal("# converted scan.pdf\n", attachment.Text);
+        Assert.Equal("# converted mail.msg\n", attachment.Text);
     }
 
     public void Dispose()

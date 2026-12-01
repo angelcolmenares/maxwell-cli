@@ -100,6 +100,7 @@ frees it.
   seeded-skills.txt         # built-in skills already copied here (see Built-in skills)
   scripts/                   # your libraries, every project (see Libraries)
   trusted-libraries.json     # project libraries you approved (path + SHA-256)
+  cache/conversions/         # converted documents, reused while a file is unchanged (safe to delete)
   permissions.json           # your allow/deny rules, every project (see Permissions)
   projects/{ProjectId}/
     sessions.json            # index: id, title, agent, timestamps
@@ -644,16 +645,18 @@ What happens depends on the file:
 | File | How it reaches the model |
 | --- | --- |
 | `.png .jpg .jpeg .gif .webp .bmp` | Sent **natively** as an image part (`image_url` data URI on llama.cpp's `/v1/chat/completions`) |
-| `.docx .pptx .xlsx .xls .xlsb .html .epub .ipynb .zip` | Converted to Markdown **by Maxwell itself**, then inlined (see below) |
-| `.pdf .msg`, audio | Converted by an external tool, if one is installed (see below), then inlined |
+| `.pdf .docx .pptx .xlsx .xls .xlsb .html .epub .ipynb .zip` | Converted to Markdown **by Maxwell itself**, then inlined (see below) |
+| `.msg`, audio | Converted by an external tool, if one is installed (see below), then inlined |
 | Any text file (code, `.md`, `.json`, `.csv`, ...) | Inlined as-is (UTF-8, falling back to Latin-1) |
 | A directory | A file listing (skipping `.git`, `bin`, `obj`, `node_modules`, ...) |
 | Unknown binary | The external tool is tried; otherwise it's skipped with a warning |
 
 Inlined text is wrapped in `<attachment path="..." media-type="...">...</attachment>` and
 cut at 100,000 characters (the model is told to use its `read` tool for the rest - which works for
-the documents Maxwell converts itself too: `read` on a `.docx` or `.xlsx` returns its Markdown, complete,
-and pages through it like any file).
+the documents Maxwell converts itself too: `read` on a `.pdf`, `.docx` or `.xlsx` returns its Markdown,
+complete, and pages through it like any file). Conversions are kept in `~/.maxwell/cache/conversions`
+(by file content, up to 256 MB, least recently used out first), so attaching a document again or
+paging through it with `read` doesn't convert it again; an edited file is converted afresh.
 Anything that can't be attached is reported both to you (`[attach] ...: skipped - reason`)
 and to the model, so it doesn't pretend to have read it. Expansion happens after the
 `OnUserPromptAsync` hooks run, and works the same in `maxwell-cli work` task descriptions.
@@ -665,8 +668,8 @@ and to the model, so it doesn't pretend to have read it. Expansion happens after
   `llama-server -hf ggml-org/gemma-3-12b-it-GGUF` (downloads the mmproj automatically).
   For a text-only agent set `"supportsImages": false` in its `agents.json` entry and
   `@images` are skipped with a warning instead of the request failing.
-- **Documents**: nothing to install for Word, PowerPoint, Excel, HTML, EPUB, notebooks and zip.
-  For PDF, Outlook `.msg` and audio, install an external converter - either
+- **Documents**: nothing to install for PDF, Word, PowerPoint, Excel, HTML, EPUB, notebooks and zip.
+  For Outlook `.msg`, audio, and scanned PDFs (which need OCR), install an external converter - either
   [markitdown](https://github.com/microsoft/markitdown) (`pip install 'markitdown[all]'`) or the
   .NET [markitdown-dotnet](https://github.com/elbruno/ElBruno.MarkItDotNet)
   (`dotnet tool install -g ElBruno.MarkItDotNet.Cli`). Maxwell tries `markitdown`, then
@@ -676,6 +679,7 @@ and to the model, so it doesn't pretend to have read it. Expansion happens after
 
 | Format | What you get |
 | --- | --- |
+| `.pdf` | Each page as `<!-- Page N -->` with its text in reading order (multi-column layouts included, as LaTeX and word processors write them), paragraphs separated, headings recognised by their larger font, words hyphenated across lines joined, ligatures (ﬁ) as plain letters, `•` bullets as list items. Tables come out as lines of text. A scanned page (only an image) or one whose fonts carry no character mapping (other tools print `(cid:12)` there) is noted instead of passing on garbage; if no page has readable text, the external converter is tried |
 | Word `.docx` | Headings (from styles, also localized or custom ones based on a heading), bullet and numbered lists (nested), **bold** / *italic*, links, tables, image descriptions, footnotes and endnotes |
 | PowerPoint `.pptx` | Each slide as `<!-- Slide number: N -->`, its title as a heading, text (indented levels as bullets), tables, picture descriptions and speaker notes |
 | Excel `.xlsx .xlsm .xlsb .xls` | A `## Sheet` table per sheet, first row as header; cells as their last computed value (10 significant digits), dates as ISO dates. For `.xlsx`/`.xlsm`, a summary of the formulas, one line per filled range: `` `B2:B731  =$B$1*A2/100/365` ``. A sheet over 50 rows attaches as its first 30 and last 10 rows plus its size, so one big sheet can't fill the context; `read` on the file gets every row |
@@ -685,7 +689,7 @@ and to the model, so it doesn't pretend to have read it. Expansion happens after
 | `.zip` | A `## File: path` section per file, each converted (a `.docx` inside becomes Markdown); up to 100 files and 50 MB, so a zip bomb can't hurt |
 
 The `[attach]` line says which converter ran: `(DOCX → markdown, 309 chars)` for a built-in one,
-`(PDF → markdown via markitdown, ...)` for an external one. When a built-in converter can't read a
+`(MSG → markdown via markitdown, ...)` for an external one. When a built-in converter can't read a
 file (damaged, or an unusual variant), the external tool gets a try before the file is skipped.
 
 The transcript in `{sessionId}.json` records which files were attached to each turn; the

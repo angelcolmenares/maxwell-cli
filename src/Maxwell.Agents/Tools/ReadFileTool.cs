@@ -15,8 +15,10 @@ namespace Maxwell.Agents.Tools;
 /// as their Markdown conversion - complete, unlike an @file attachment, which samples big sheets - so the
 /// model can page through a document the same way. Other binary files get an error, not garbage.
 /// </summary>
-public sealed class ReadFileTool(string rootDirectory)
+public sealed class ReadFileTool(string rootDirectory, DocumentConverters? converters = null)
 {
+    private readonly DocumentConverters _converters = converters ?? DocumentConverters.Default;
+
     private const int MaxLines = 2000;
     private const int HeadTailLines = 500;
 
@@ -56,9 +58,9 @@ public sealed class ReadFileTool(string rootDirectory)
         try
         {
             var extension = Path.GetExtension(fullPath);
-            if (DocumentConverters.Default.TryGet(extension, out _))
+            if (_converters.TryGet(extension, out _))
             {
-                var markdown = await DocumentConverters.Default.ConvertFileAsync(fullPath, cancellationToken, complete: true);
+                var markdown = await _converters.ConvertFileAsync(fullPath, cancellationToken, complete: true);
                 lines = markdown.TrimEnd('\n').Split('\n');
                 convertedFrom = extension.TrimStart('.').ToUpperInvariant();
             }

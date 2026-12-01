@@ -7,7 +7,7 @@ namespace Maxwell.Conversion.Tests;
 
 /// <summary>
 /// The built-in converters against real files (Fixtures/Documents, made with python-docx, python-pptx,
-/// openpyxl and xlwt): each converts to exactly the Markdown in the .md file next to it. After an
+/// openpyxl, xlwt and reportlab): each converts to exactly the Markdown in the .md file next to it. After an
 /// intended change, regenerate with <c>MAXWELL_UPDATE_GOLDEN=1 dotnet test --filter ConversionGoldenTests</c>
 /// and review the diff.
 /// </summary>
@@ -19,6 +19,8 @@ public sealed class ConversionGoldenTests
     [InlineData("sales.xlsx")]
     [InlineData("prices.xlsx")] // like a workbook saved by Excel: shared formulas, cached values, a 731-row sheet
     [InlineData("legacy.xls")]
+    [InlineData("report.pdf")]  // headings by font size, a list, a table, two pages (make_pdfs.py)
+    [InlineData("columns.pdf")] // two columns in reading order, a word hyphenated across lines
     [InlineData("page.html")]
     [InlineData("analysis.ipynb")]
     [InlineData("book.epub")]
@@ -377,5 +379,165 @@ public sealed class SpreadsheetTests
         Assert.Equal("AA", SpreadsheetFormulas.ColumnName(27));
         Assert.Equal("XFD", SpreadsheetFormulas.ColumnName(16384));
         Assert.Equal(16384, SpreadsheetFormulas.ColumnIndex("XFD"));
+    }
+}
+
+/// <summary>PDF specifics.</summary>
+public sealed class PdfTests
+{
+    [Fact]
+    public async Task AScannedPdf_FailsWithAReason_SoAnOcrToolCanBeTried()
+    {
+        var error = await Assert.ThrowsAsync<DocumentConversionException>(() =>
+            DocumentConverters.Default.ConvertFileAsync(Path.Combine(ConversionGoldenTests.FixturesDirectory(), "scanned.pdf")));
+        Assert.Equal("scanned.pdf has no text layer (1 page of images, probably scanned); reading it needs OCR", error.Message);
+    }
+
+    [Fact]
+    public void NotAPdf_SaysSo()
+    {
+        DocumentConverters.Default.TryGet(".pdf", out var converter);
+        using var stream = new MemoryStream("%PDF-1.4 and nothing else"u8.ToArray());
+        var error = Assert.Throws<DocumentConversionException>(() =>
+            DocumentConverters.Run(converter, stream, new ConversionContext { FileName = "x.pdf", Converters = DocumentConverters.Default }));
+        Assert.StartsWith("x.pdf isn't a PDF Maxwell can read", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HyphenatedWordsAreJoined()
+    {
+        List<string> lines = ["it is more difficult to com-", "pile than typed ones", "a well-known word-", "Capitalized stays", "end-", "of"];
+        PdfConverter.JoinHyphenated(lines);
+        Assert.Equal(["it is more difficult to compile", "than typed ones", "a well-known word-", "Capitalized stays", "endof"], lines);
+    }
+
+    [Fact]
+    public void LigaturesAndControlCharactersAreCleaned() =>
+        Assert.Equal("efficient flow final", PdfConverter.Clean("e\uFB03cient \uFB02ow\u0007 \uFB01nal"));
+
+    [Theory]
+    [InlineData("Dynamic languages such as JavaScript are more difficult to compile than statically typed ones.", true)]
+    [InlineData("Region  Q1   Q2\nNorth 1200 1350\nSouth  980 1010\nEast  1100 1210\nWest   870  905", true)]
+    [InlineData("%(-.48&79)&$ !  (-.45)1  %'%$ & 2 * 3 3& % % 3 % &%% *% %%:-:7:;$ 7& '(-.45) % &$ ($", false)]
+    [InlineData("Page 3", true)] // too short to judge
+    public void TellsTextFromUndecodableGlyphs(string text, bool readable) =>
+        Assert.Equal(readable, PdfConverter.IsReadable(text));
+
+    [Theory]
+    [InlineData("Informe Trimestral", "Informe Trimestral")]
+    [InlineData("untitled", "")]
+    [InlineData("Microsoft Word - informe final.docx", "")]
+    [InlineData("scan_0001.pdf", "")]
+    public void PlaceholderTitlesAreIgnored(string title, string expected) =>
+        Assert.Equal(expected, PdfConverter.UsefulTitle(title));
+
+    [Theory]
+    [InlineData("Trace-based Just-in-Time Type Specialization for Dynamic", "Languages", true)] // long: wrapped
+    [InlineData("Origins,", "Developments", true)]
+    [InlineData("Analysis of the", "results", true)]
+    [InlineData("Informe Trimestral", "Resumen", false)] // two headings
+    public void WrappedHeadingsAreOneHeading(string heading, string next, bool continues) =>
+        Assert.Equal(continues, PdfConverter.Continues(heading, next));
+}
+
+/// <summary>The conversion cache.</summary>
+public sealed class ConversionCacheTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("maxwell-cache-").FullName;
+
+    private string File(string name, string content)
+    {
+        var path = Path.Combine(_dir, name);
+        System.IO.File.WriteAllText(path, content);
+        return path;
+    }
+
+    [Fact]
+    public async Task ConvertsOnce_PerContentAndConverter()
+    {
+        var cache = new ConversionCache(Path.Combine(_dir, "cache"));
+        var path = File("a.txt", "one");
+        var calls = 0;
+        Task<string> Convert() => Task.FromResult($"converted {++calls}");
+
+        Assert.Equal("converted 1", await cache.GetOrAddAsync(path, "x", Convert));
+        Assert.Equal("converted 1", await cache.GetOrAddAsync(path, "x", Convert));       // cached
+        Assert.Equal("converted 2", await cache.GetOrAddAsync(path, "y", Convert));       // another converter
+        Assert.Equal("converted 1", await cache.GetOrAddAsync(File("copy.txt", "one"), "x", Convert)); // same content elsewhere
+
+        System.IO.File.WriteAllText(path, "two");                                         // the file changed
+        Assert.Equal("converted 3", await cache.GetOrAddAsync(path, "x", Convert));
+    }
+
+    [Fact]
+    public async Task FailuresAreNotKept()
+    {
+        var cache = new ConversionCache(Path.Combine(_dir, "cache"));
+        var path = File("a.txt", "one");
+
+        await Assert.ThrowsAsync<DocumentConversionException>(() =>
+            cache.GetOrAddAsync(path, "x", () => throw new DocumentConversionException("broken")));
+
+        Assert.Null(await cache.TryGetAsync(path, "x"));
+        Assert.Equal("ok", await cache.GetOrAddAsync(path, "x", () => Task.FromResult("ok")));
+    }
+
+    [Fact]
+    public async Task TheLeastRecentlyUsedGoWhenItIsFull()
+    {
+        var cache = new ConversionCache(Path.Combine(_dir, "cache"), maxBytes: 2500);
+        var paths = Enumerable.Range(1, 3).Select(i => File($"{i}.txt", $"file {i}")).ToList();
+
+        await cache.SetAsync(paths[0], "x", new string('a', 1000));
+        await cache.SetAsync(paths[1], "x", new string('b', 1000));
+        foreach (var entry in Directory.EnumerateFiles(Path.Combine(_dir, "cache"), "*.md", SearchOption.AllDirectories))
+        {
+            System.IO.File.SetLastWriteTimeUtc(entry, DateTime.UtcNow.AddMinutes(-10));
+        }
+
+        Assert.NotNull(await cache.TryGetAsync(paths[0], "x"));       // used again: now the most recent
+        await cache.SetAsync(paths[2], "x", new string('c', 1000));   // 3000 bytes > 2500: prune to ≤ 2000
+
+        Assert.NotNull(await cache.TryGetAsync(paths[0], "x"));
+        Assert.Null(await cache.TryGetAsync(paths[1], "x"));
+        Assert.NotNull(await cache.TryGetAsync(paths[2], "x"));
+    }
+
+    [Fact]
+    public async Task ConvertersWithACache_ConvertEachFileOnce_PerMode()
+    {
+        var counting = new CountingConverter();
+        var converters = new DocumentConverters([counting]).WithCache(new ConversionCache(Path.Combine(_dir, "cache")));
+        var path = File("doc.count", "content");
+
+        await converters.ConvertFileAsync(path);
+        await converters.ConvertFileAsync(path);
+        Assert.Equal(1, counting.Calls);
+
+        await converters.ConvertFileAsync(path, complete: true); // read's complete conversion is kept apart
+        Assert.Equal(2, counting.Calls);
+    }
+
+    private sealed class CountingConverter : IDocumentConverter
+    {
+        public int Calls;
+        public IReadOnlyCollection<string> Extensions { get; } = [".count"];
+
+        public string Convert(Stream input, ConversionContext context)
+        {
+            Interlocked.Increment(ref Calls);
+            return $"# {context.FileName} ({(context.Complete ? "complete" : "sampled")})";
+        }
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_dir, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
     }
 }

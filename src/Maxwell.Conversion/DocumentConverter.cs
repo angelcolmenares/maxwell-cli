@@ -63,12 +63,25 @@ public sealed class DocumentConverters
         }
     }
 
-    /// <summary>Word, PowerPoint, Excel (also .xls), HTML, EPUB, Jupyter notebooks and zip archives.</summary>
+    private DocumentConverters(Dictionary<string, IDocumentConverter> byExtension, ConversionCache? cache)
+    {
+        _byExtension = byExtension;
+        Cache = cache;
+    }
+
+    /// <summary>Where conversions are kept between uses, if anywhere.</summary>
+    public ConversionCache? Cache { get; }
+
+    /// <summary>The same converters, keeping their results in <paramref name="cache"/>.</summary>
+    public DocumentConverters WithCache(ConversionCache? cache) => new(_byExtension, cache);
+
+    /// <summary>Word, PowerPoint, Excel (also .xls), PDF, HTML, EPUB, Jupyter notebooks and zip archives.</summary>
     public static DocumentConverters Default { get; } = new(
     [
         new DocxConverter(),
         new PptxConverter(),
         new SpreadsheetConverter(),
+        new PdfConverter(),
         new HtmlConverter(),
         new EpubConverter(),
         new NotebookConverter(),
@@ -89,6 +102,17 @@ public sealed class DocumentConverters
             throw new DocumentConversionException($"no built-in converter for '{Path.GetExtension(path)}' files");
         }
 
+        return Cache is null
+            ? ConvertUncachedAsync(converter, path, complete, cancellationToken)
+            : Cache.GetOrAddAsync(
+                path,
+                $"maxwell:{ConversionCache.BuiltInVersion}:{(complete ? "complete" : "sampled")}",
+                () => ConvertUncachedAsync(converter, path, complete, cancellationToken),
+                cancellationToken);
+    }
+
+    private Task<string> ConvertUncachedAsync(IDocumentConverter converter, string path, bool complete, CancellationToken cancellationToken)
+    {
         return Task.Run(() =>
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 81920, FileOptions.SequentialScan);
