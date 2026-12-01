@@ -10,12 +10,14 @@ namespace Maxwell.Agents.Permissions;
 /// <param name="Arguments">The call's arguments (for previews: the content to write, the text an edit replaces).</param>
 /// <param name="SuggestedRules">For bash: the allow rules "[a] always" would save.</param>
 /// <param name="OutsideProject">For write/edit: the file is outside the working directory ("[a]" doesn't apply then).</param>
+/// <param name="OfferAlways">False when only yes/no makes sense - e.g. LibrarySmith writing a script other agents will run.</param>
 public sealed record PermissionRequest(
     string Tool,
     string Subject,
     IReadOnlyDictionary<string, object?> Arguments,
     IReadOnlyList<string> SuggestedRules,
-    bool OutsideProject);
+    bool OutsideProject,
+    bool OfferAlways = true);
 
 public enum PermissionAnswer
 {

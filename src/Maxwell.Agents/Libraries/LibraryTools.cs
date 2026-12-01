@@ -24,9 +24,11 @@ public interface ILibraryApprover
 }
 
 /// <summary>
-/// The agent-facing library tools: <c>get_library</c> (instructions) and <c>run_library</c>. The
-/// catalog itself is in the agent's instructions (see <see cref="LibraryCatalog.BuildInstructionsSection"/>),
-/// so there is no separate "list libraries" tool - same reasoning as for skills.
+/// The agent-facing library tools: <c>list_libraries</c>, <c>get_library</c> (instructions) and
+/// <c>run_library</c>. The catalog is also in the agent's instructions (see
+/// <see cref="LibraryCatalog.BuildInstructionsSection"/>), up to <see cref="LibraryCatalog.MaxListedInPrompt"/>
+/// entries; <c>list_libraries</c> searches all of them, and sees scripts added since the session started
+/// (it reads the folders again, and so do the others when a name isn't found).
 ///
 /// Trust: home libraries are the user's own and run directly. A project library runs only once
 /// the user has approved that exact version (<see cref="LibraryTrustStore"/>); with no way to ask
@@ -36,8 +38,77 @@ public sealed class LibraryTools(
     LibraryCatalog catalog,
     string workingDirectory,
     LibraryTrustStore trust,
-    Func<ILibraryApprover?> approver)
+    Func<ILibraryApprover?> approver,
+    Func<LibraryCatalog>? reload = null)
 {
+    private LibraryCatalog _catalog = catalog;
+
+    [Description(
+        "List the libraries (ready-made scripts) you can run, with what each does - all of them, including " +
+        "any added since this conversation started. Optionally filter by words in the name or description.")]
+    public string ListLibraries(
+        [Description("Optional words to look for in the name or description, e.g. \"date\" or \"deploy api\". Omit to list all.")]
+        string? query = null)
+    {
+        Reload();
+        var words = (query ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var matches = _catalog.Libraries
+            .Where(l => words.All(w => l.Name.Contains(w, StringComparison.OrdinalIgnoreCase) ||
+                                       l.Description.Contains(w, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        var builder = new StringBuilder();
+        if (matches.Count == 0)
+        {
+            builder.AppendLine(_catalog.Libraries.Count == 0
+                ? "There are no libraries yet."
+                : $"No library matches \"{query}\" ({_catalog.Libraries.Count} in all; call list_libraries without a query to see them).");
+        }
+        else
+        {
+            builder.AppendLine(words.Length == 0 ? $"{matches.Count} libraries:" : $"{matches.Count} of {_catalog.Libraries.Count} libraries match:");
+            foreach (var library in matches)
+            {
+                var scope = library.Scope == LibraryScope.Home ? "home" : "project";
+                builder.AppendLine($"- {library.Name} ({scope}): {library.Description.ReplaceLineEndings(" ")}");
+            }
+        }
+
+        // Scripts that are in a scripts folder but couldn't be read as libraries: say why, so they can be fixed.
+        if (words.Length == 0 && _catalog.Problems.Count > 0)
+        {
+            builder.AppendLine();
+            builder.AppendLine("Not loaded:");
+            foreach (var problem in _catalog.Problems)
+            {
+                builder.AppendLine($"- {Path.GetFileName(problem.FullPath)}: {problem.Reason}");
+            }
+        }
+
+        return builder.ToString().TrimEnd();
+    }
+
+    private void Reload()
+    {
+        if (reload is not null)
+        {
+            _catalog = reload();
+        }
+    }
+
+    /// <summary>Finds a library, reading the folders again if it isn't in the catalog yet (added since).</summary>
+    private LibraryDefinition? Find(string name, out string? problem)
+    {
+        var library = _catalog.Find(name, out problem);
+        if (library is null && reload is not null)
+        {
+            Reload();
+            library = _catalog.Find(name, out problem);
+        }
+
+        return library;
+    }
+
     [Description(
         "Read a library's instructions: what it does, its arguments and its output. Do this before running a " +
         "library for the first time in a conversation.")]
@@ -45,7 +116,7 @@ public sealed class LibraryTools(
         [Description("The library's name as listed under Libraries, e.g. \"show-current-date.js\".")]
         string name)
     {
-        var library = catalog.Find(name, out var problem);
+        var library = Find(name, out var problem);
         if (library is null)
         {
             return problem!;
@@ -81,7 +152,7 @@ public sealed class LibraryTools(
         int? timeoutSeconds = null,
         CancellationToken cancellationToken = default)
     {
-        var library = catalog.Find(name, out var problem);
+        var library = Find(name, out var problem);
         if (library is null)
         {
             return problem!;

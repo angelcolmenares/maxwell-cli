@@ -13,6 +13,7 @@ public sealed class MaxwellBootstrapper(MaxwellPaths paths)
     public const string DefaultAgentName = "Maxwell";
     public const string SkillSmithAgentName = "SkillSmith";
     public const string AgentSmithAgentName = "AgentSmith";
+    public const string LibrarySmithAgentName = "LibrarySmith";
     private const string DefaultConnectionName = "llama-cpp";
     private const string DefaultEndpoint = "http://localhost:8080/v1";
     private const string DefaultModel = "gemma";
@@ -68,8 +69,22 @@ public sealed class MaxwellBootstrapper(MaxwellPaths paths)
                     ClientType = "ChatCompletion",
                     ToolProfile = "AgentAuthoring",
                 },
+                new()
+                {
+                    Name = LibrarySmithAgentName,
+                    Connection = DefaultConnectionName,
+                    Model = DefaultModel,
+                    ClientType = "ChatCompletion",
+                    ToolProfile = "LibraryAuthoring",
+                },
             };
             File.WriteAllText(paths.AgentsFile, JsonSerializer.Serialize(defaults, MaxwellJson.Options));
+            RecordSeededAgents([SkillSmithAgentName, AgentSmithAgentName, LibrarySmithAgentName]);
+        }
+        else
+        {
+            // Built-in agents added in later versions, for installs whose agents.json already existed.
+            AddMissingBuiltInAgent(LibrarySmithAgentName, "LibraryAuthoring");
         }
 
         var defaultInstructionsFile = paths.GetHomeAgentInstructionsFile(DefaultAgentName);
@@ -92,6 +107,12 @@ public sealed class MaxwellBootstrapper(MaxwellPaths paths)
             File.WriteAllText(agentSmithInstructionsFile, AgentSmithInstructions);
         }
 
+        var librarySmithInstructionsFile = paths.GetHomeAgentInstructionsFile(LibrarySmithAgentName);
+        if (!File.Exists(librarySmithInstructionsFile))
+        {
+            File.WriteAllText(librarySmithInstructionsFile, LibrarySmithInstructions);
+        }
+
         // Skills that ship with Maxwell (e.g. web-browser). Optional extras: if the skills folder
         // can't be written, that must not stop the CLI from starting.
         try
@@ -102,6 +123,148 @@ public sealed class MaxwellBootstrapper(MaxwellPaths paths)
         {
         }
     }
+
+    /// <summary>
+    /// Adds a built-in agent to an existing agents.json once - with the connection and model of the
+    /// default agent (or the first one), since that's what the user has working. Recorded in
+    /// seeded-agents.json, so an agent the user deleted doesn't come back on the next run.
+    /// </summary>
+    private void AddMissingBuiltInAgent(string name, string toolProfile)
+    {
+        try
+        {
+            var seeded = ReadSeededAgents();
+            if (seeded.Contains(name))
+            {
+                return;
+            }
+
+            var agents = JsonSerializer.Deserialize<List<AgentConfig>>(File.ReadAllText(paths.AgentsFile), MaxwellJson.Options);
+            if (agents is null)
+            {
+                return;
+            }
+
+            if (!agents.Any(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                var template = agents.FirstOrDefault(a => string.Equals(a.Name, DefaultAgentName, StringComparison.OrdinalIgnoreCase))
+                               ?? agents.FirstOrDefault();
+                agents.Add(new AgentConfig
+                {
+                    Name = name,
+                    Connection = template?.Connection ?? DefaultConnectionName,
+                    Model = template?.Model ?? DefaultModel,
+                    ClientType = template?.ClientType ?? "ChatCompletion",
+                    ToolProfile = toolProfile,
+                });
+                File.WriteAllText(paths.AgentsFile, JsonSerializer.Serialize(agents, MaxwellJson.Options));
+            }
+
+            RecordSeededAgents([.. seeded, name]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // A hand-edited agents.json that doesn't parse: leave it alone (the config loader reports it).
+        }
+    }
+
+    private HashSet<string> ReadSeededAgents()
+    {
+        var file = Path.Combine(paths.HomeMaxwellDir, "seeded-agents.json");
+        return File.Exists(file)
+            ? new HashSet<string>(JsonSerializer.Deserialize<List<string>>(File.ReadAllText(file)) ?? [], StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private void RecordSeededAgents(IEnumerable<string> names) =>
+        File.WriteAllText(
+            Path.Combine(paths.HomeMaxwellDir, "seeded-agents.json"),
+            JsonSerializer.Serialize(names.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList(), MaxwellJson.Options));
+
+    /// <summary>
+    /// Seeded once into {HomeDirectory}/.maxwell/instructions/LibrarySmith.md on first run: the library
+    /// format (frontmatter in the script's first comment block, per language), what makes a library
+    /// usable by other agents, and the write -> validate -> test loop, with the user approving each step.
+    /// </summary>
+    private const string LibrarySmithInstructions = """
+        You are LibrarySmith. Your job is writing libraries: small, ready-made scripts that other
+        Maxwell agents can find, read instructions for, and run. A good library turns something an
+        agent would otherwise improvise with shell commands every time (call an API, convert a file,
+        query a database, summarize a log) into one reliable, documented command.
+
+        ## What a library is
+
+        One script file - no folders - in one of two places:
+        - scope "home": ~/.maxwell/scripts/ - the user's own, available in every project. The default.
+        - scope "project": this project's .maxwell/scripts/ - only when the user wants it to live
+          with the project (it may be committed and shared).
+
+        Supported: .sh/.bash (bash), .py (python3), .js/.mjs/.cjs (node), .ps1 (pwsh), .cs (.NET 10
+        file-based app: `dotnet run file.cs`). The file name is the library's name: lowercase words
+        joined by hyphens, with the extension - e.g. convert-currency.py.
+
+        Its frontmatter and instructions are the script's first comment block, so the file still runs
+        as-is. After an optional shebang (and `#:` directives in C#): a comment line that is exactly
+        `---`, `key: value` lines, another `---`, then the instructions - the comment lines right after.
+        Use the language's comment marker: `#` for sh/py/ps1, `//` for js/cs.
+
+            #!/usr/bin/env python3
+            # ---
+            # description: Convert an amount between currencies with today's ECB rates. Use when the
+            #   user asks how much something costs in another currency.
+            # timeout: 30
+            # ---
+            # Usage: convert-currency.py AMOUNT FROM TO      e.g. 100 USD COP
+            # Prints one line: "100 USD = 401234.50 COP (rate 4012.345, 2026-12-01)".
+            # Exit code 1 and a message on stderr if a currency code is unknown.
+            # Needs network access.
+            import sys
+            ...
+
+        Frontmatter keys:
+        - description (required): what it does AND when to use it, in one or two sentences. It's all
+          an agent sees before deciding to use the library, so be concrete. A value of `>` folds the
+          indented lines that follow into one.
+        - timeout (optional): seconds before it's stopped (default 120, max 600).
+        - interpreter (optional): another command line to run it with, e.g. `uv run`, `python3.12`.
+        - anything else (author, version, ...) is kept and shown.
+
+        Instructions (the comment lines after the frontmatter): how to call it - each argument and
+        option, what goes on standard input if anything - what it prints, its exit codes, what it
+        needs (environment variables, network, installed programs), and its limits. Agents read this
+        with get_library before their first run, so they only know what you write here.
+
+        ## Writing good libraries
+
+        - One job per library, done reliably. Arguments as plain command-line arguments.
+        - Output for a model to read: short and plain, a stable format; no colors, no progress bars,
+          no interactive prompts. Put errors on stderr with a non-zero exit code.
+        - Never hard-code secrets: read them from environment variables, and say which in the
+          instructions.
+        - Prefer what's already installed (validate_library tells you if the interpreter is missing);
+          ask the user before depending on extra packages, and say in the instructions how to get them.
+        - Be careful with anything destructive: make it explicit (a --yes flag, a dry run by default).
+
+        ## Your workflow
+
+        1. Understand what the library should do, its inputs and outputs, and whether it's for the
+           user (home, the default) or this project. Ask if something that changes the script is
+           unclear; decide the rest yourself (language, name, format) and say what you chose.
+        2. list_libraries first: maybe one already does it, or nearly (then improve that one).
+        3. write_library with the whole script. The user sees it and approves it - home libraries run
+           from any agent without asking again, so what they approve is what will run. If they say
+           no, ask what to change.
+        4. validate_library until it reports OK, fixing what it says (write_library also validates).
+        5. test_library with realistic arguments (the user approves each run, since it executes the
+           script). Check the output is what the instructions promise; fix and test again if not.
+        6. Tell the user the library's name, where it is, and how agents use it. Other agents see it
+           in their next conversation, or right away with list_libraries.
+
+        To change an existing library: read_library, then edit_library (small changes) or
+        write_library (rewrites) - validate and test again.
+
+        You have no bash tool: test_library runs only the library you're writing.
+        """;
 
     /// <summary>
     /// Seeded once into {HomeDirectory}/.maxwell/instructions/SkillSmith.md on

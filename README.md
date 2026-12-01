@@ -32,7 +32,7 @@ maxwell/
 - [What you see while an agent works](#what-you-see-while-an-agent-works)
 - [The context window](#the-context-window) (`/context`, `/compact`, automatic compaction)
 - [Attaching files with `@`](#attaching-files-with-)
-- [Libraries](#libraries) (runnable scripts agents can discover and use)
+- [Libraries](#libraries) (runnable scripts agents can discover and use), [LibrarySmith](#librarysmith)
 - [Tasks and `maxwell-cli work`](#tasks-and-maxwell-cli-work)
 - [Tool discovery](#tool-discovery) (how agents find tools; not web search)
 - [Plugins](#plugins)
@@ -98,6 +98,7 @@ frees it.
   instructions/{AgentName}.md
   plugins/{pluginFolder}/    # optional: plugin.json + entry assembly (see below)
   seeded-skills.txt         # built-in skills already copied here (see Built-in skills)
+  seeded-agents.json        # built-in agents already added to agents.json (so a deleted one stays deleted)
   scripts/                   # your libraries, every project (see Libraries)
   trusted-libraries.json     # project libraries you approved (path + SHA-256)
   cache/conversions/         # converted documents, reused while a file is unchanged (safe to delete)
@@ -119,10 +120,12 @@ frees it.
 `ProjectId` is derived from the full, sanitized path of the working directory
 (so two folders named e.g. `app` in different locations get separate session
 histories). `{HomeDirectory}/.maxwell` is bootstrapped on first run with a
-default `llama-cpp` connection (`http://localhost:8080/v1`) and three default
-agents — `Maxwell` (general-purpose), `SkillSmith`, and `AgentSmith` (see
-below) — edit `connections.json`/`agents.json` to point at your actual
-llama.cpp server and model name.
+default `llama-cpp` connection (`http://localhost:8080/v1`) and four default
+agents — `Maxwell` (general-purpose), `SkillSmith`, `AgentSmith` (see
+below) and `LibrarySmith` (see [Libraries](#librarysmith)) — edit
+`connections.json`/`agents.json` to point at your actual llama.cpp server and
+model name. A built-in agent added in a later version is added to an existing
+`agents.json` once, with the same connection and model as `Maxwell`.
 
 ## Skills
 
@@ -744,13 +747,16 @@ Console.WriteLine("...");
 | `timeout` | Optional. Seconds before it is killed (default 120, max 600). |
 | anything else | Kept and shown by `get_library` (e.g. `author:`, `version:`). |
 
-Agents with the default tool profile get the catalog (name + description of each library) in
-their instructions, plus two tools: **`get_library(name)`** returns the instructions, and
+Agents with the default tool profile get the catalog (name + description of each library, up to
+100) in their instructions, plus three tools: **`list_libraries(query?)`** lists them all (with
+scope, and the scripts that failed to load and why), filtered by words if given;
+**`get_library(name)`** returns the instructions; and
 **`run_library(name, arguments, input?, timeoutSeconds?)`** runs it in the project's working
 directory and returns its exit code, stdout and stderr. Arguments are passed as a list (no shell
 quoting); `input` goes to stdin; the script gets `MAXWELL_WORKING_DIR`, `MAXWELL_LIBRARY_DIR` and
 `MAXWELL_LIBRARY_NAME` in its environment. `"libraries": false` in an agent's `agents.json`
-entry turns them off for that agent. The catalog is read when a session starts.
+entry turns them off for that agent. The catalog in the instructions is read when a session
+starts; the tools read the folders again, so a library added meanwhile is found too.
 
 **Trust.** Home libraries are yours and run directly. A project library may have come with a
 repository someone else wrote, so the first time an agent runs it the chat asks:
@@ -773,6 +779,43 @@ maxwell-cli libraries trust deploy.sh  # approve the current version
 
 On Windows, `.sh` libraries run with Git for Windows' bash, found the same way as for the
 `bash` tool (see [Build and run](#build-and-run)).
+
+### LibrarySmith
+
+`LibrarySmith` is a built-in agent that writes libraries for you: describe what you need, and it
+writes the script with its frontmatter and instructions, validates it, and tests it.
+
+```bash
+maxwell-cli --agent LibrarySmith
+```
+
+```
+you> a library that converts an amount between currencies with today's rates
+  ⚠ write wants to create /home/me/.maxwell/scripts/convert-currency.py (38 lines)
+    [y] yes  [n] no  [d] content  › y
+  ✓ write_library  fileName=convert-currency.py ...
+  ⚠ bash wants to run:
+      python3 /home/me/.maxwell/scripts/convert-currency.py 100 USD COP
+    [y] yes  [n] no  › y
+  ✓ test_library  fileName=convert-currency.py, arguments=["100","USD","COP"]  1.2s
+```
+
+Its tools (profile `LibraryAuthoring`, no `bash`): `list_libraries`, `get_library`,
+`read_library`, `write_library`, `edit_library`, `validate_library` and `test_library`. Libraries
+go to `~/.maxwell/scripts` (yours, the default) or the project's `.maxwell/scripts` when you ask
+for that.
+
+Home libraries run from any agent without asking, so nothing LibrarySmith writes there should be a
+surprise: **every write and edit shows you the script or the change and needs a yes** (`[d]` shows
+it; there's no "always"), and **every test run asks too**, with the exact command, since it runs
+code the model just wrote. A project library you approved when it was written is trusted for its
+first run. Without a user to ask (`maxwell-cli work`), LibrarySmith refuses to write or run
+anything unless the session was started with `--allow-all`.
+
+`validate_library` checks a library the way Maxwell loads it - frontmatter, description - plus what
+makes it usable: a description that says when to use it, instructions with its arguments, and an
+interpreter that's installed. A write or edit whose result wouldn't load is refused before you're
+asked.
 
 ## Tasks and `maxwell-cli work`
 

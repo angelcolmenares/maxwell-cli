@@ -53,13 +53,13 @@ internal sealed class ConsolePermissionPrompt(StreamRenderer renderer) : IPermis
                 StreamRenderer.WriteLine($"      {line}", null);
             }
 
-            always = request.SuggestedRules.Count > 0 ? $"always: {string.Join(", ", request.SuggestedRules)}" : null;
+            always = request.SuggestedRules.Count > 0 && request.OfferAlways ? $"always: {string.Join(", ", request.SuggestedRules)}" : null;
         }
         else
         {
             var (summary, detail) = Describe(request);
             StreamRenderer.WriteLine($"  ⚠ {request.Tool} wants to {summary}", ConsoleColor.Yellow);
-            always = request.OutsideProject ? null : "all edits this session";
+            always = request.OutsideProject || !request.OfferAlways ? null : "all edits this session";
             preview = detail;
             if (request.OutsideProject)
             {
