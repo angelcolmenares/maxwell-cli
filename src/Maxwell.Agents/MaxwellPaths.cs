@@ -53,6 +53,9 @@ public sealed class MaxwellPaths
     /// </summary>
     public string PluginsDir => Path.Combine(HomeMaxwellDir, "plugins");
 
+    /// <summary>Converted documents (@file attachments, read on a .pdf/.docx/...), reused while the file is unchanged.</summary>
+    public string ConversionCacheDir => Path.Combine(HomeMaxwellDir, "cache", "conversions");
+
     /// <summary>Libraries - see <see cref="Libraries.LibraryCatalog"/>.</summary>
     public string HomeScriptsDir => Path.Combine(HomeMaxwellDir, "scripts");
     public string WorkingScriptsDir => Path.Combine(WorkingMaxwellDir, "scripts");

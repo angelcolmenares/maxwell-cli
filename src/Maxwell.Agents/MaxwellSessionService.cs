@@ -96,6 +96,9 @@ public sealed class MaxwellSessionService
     private readonly TaskStore _tasks;
     private readonly SkillLoader _skillLoader = new();
 
+    // Document converters with an on-disk cache: shared by @file attachments and the read tool.
+    private readonly Maxwell.Conversion.DocumentConverters _converters;
+
     private readonly AgentProviderRegistry _providers = new();
 
     /// <summary>
@@ -151,6 +154,7 @@ public sealed class MaxwellSessionService
         _sessions = new SessionStore(paths);
         _tasks = new TaskStore(paths);
         _toolSearch = toolSearchStrategy ?? new LexicalToolSearchStrategy();
+        _converters = Maxwell.Conversion.DocumentConverters.Default.WithCache(new Maxwell.Conversion.ConversionCache(paths.ConversionCacheDir));
 
         // Built-in providers register first, so a plugin can deliberately
         // override "OpenAI" (or add "Anthropic", "AzureOpenAI", ...) via
@@ -222,7 +226,7 @@ public sealed class MaxwellSessionService
         {
             AgentToolProfile.SkillAuthoring => AgentToolset.CreateSkillAuthoringTools(_paths.HomeSkillsDir),
             AgentToolProfile.AgentAuthoring => AgentToolset.CreateAgentAuthoringTools(_paths, _config),
-            _ => AgentToolset.CreateBuiltInTools(_paths.WorkingRoot),
+            _ => AgentToolset.CreateBuiltInTools(_paths.WorkingRoot, _converters),
         };
 
         // Everything else (the task board, plugin-contributed tools) is "discoverable":
@@ -347,7 +351,7 @@ public sealed class MaxwellSessionService
             Record = record,
             ProjectId = project.Id,
             IsNewSession = isNewSession,
-            AttachmentOptions = new AttachmentOptions { SupportsImages = agentConfig.SupportsImages ?? true },
+            AttachmentOptions = new AttachmentOptions { SupportsImages = agentConfig.SupportsImages ?? true, Converters = _converters },
             ToolActivity = toolActivity,
             Permissions = permissions,
             Context = ContextSettings.From(agentConfig, contextWindow),

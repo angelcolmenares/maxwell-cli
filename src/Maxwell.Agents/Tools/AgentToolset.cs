@@ -30,9 +30,10 @@ public static class AgentToolset
     /// Maxwell was launched from) so relative paths behave the same no matter what
     /// the process's current directory happens to be.
     /// </summary>
-    public static IReadOnlyList<AITool> CreateBuiltInTools(string rootDirectory)
+    /// <param name="converters">Document converters for read (with the session's cache); built-in ones if omitted.</param>
+    public static IReadOnlyList<AITool> CreateBuiltInTools(string rootDirectory, Maxwell.Conversion.DocumentConverters? converters = null)
     {
-        var read = new ReadFileTool(rootDirectory);
+        var read = new ReadFileTool(rootDirectory, converters);
         var bash = new BashTool(rootDirectory);
         var edit = new EditFileTool(rootDirectory);
         var write = new WriteFileTool(rootDirectory);

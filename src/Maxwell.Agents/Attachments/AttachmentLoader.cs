@@ -195,8 +195,16 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         AttachmentReference reference, FileInfo info, string mediaType, CancellationToken cancellationToken, bool quietWhenMissing = false)
     {
         var commands = _options.MarkItDownCommand is { } configured ? [configured] : AttachmentOptions.DefaultMarkItDownCommands;
+        var cache = _options.Converters.Cache;
         foreach (var command in commands)
         {
+            // External tools are the slow ones (markitdown on a long PDF): reuse an earlier conversion.
+            var cacheKey = $"external:{command}";
+            if (cache is not null && await cache.TryGetAsync(reference.FullPath, cacheKey, cancellationToken) is { } cached)
+            {
+                return TextAttachment(reference, AttachmentKind.Converted, mediaType, cached, info.Length, Path.GetFileNameWithoutExtension(command));
+            }
+
             var (started, ok, output) = await RunMarkItDownAsync(command, reference.FullPath, cancellationToken);
             if (!started)
             {
@@ -217,6 +225,11 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
             if (!LooksLikeText(output))
             {
                 return Fail(reference, info.Length, $"unsupported binary format ({(info.Extension.Length > 0 ? info.Extension : "no extension")})", mediaType);
+            }
+
+            if (cache is not null)
+            {
+                await cache.SetAsync(reference.FullPath, cacheKey, output, cancellationToken);
             }
 
             return TextAttachment(reference, AttachmentKind.Converted, mediaType, output, info.Length, Path.GetFileNameWithoutExtension(command));
