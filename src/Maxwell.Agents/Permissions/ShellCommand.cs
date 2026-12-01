@@ -5,7 +5,8 @@ namespace Maxwell.Agents.Permissions;
 /// <summary>One simple command inside a shell command line.</summary>
 /// <param name="Text">The command as written, trimmed (e.g. <c>git status --short</c>).</param>
 /// <param name="WritesFile">True when it redirects output into a file (<c>&gt; out.txt</c>, <c>&gt;&gt; log</c>) - not for <c>2&gt;&amp;1</c> or <c>&gt;/dev/null</c>.</param>
-public sealed record ShellSegment(string Text, bool WritesFile);
+/// <param name="ReadsHeredoc">True when it takes a heredoc (<c>python3 - &lt;&lt;'EOF'</c>): its input isn't in <see cref="Text"/>.</param>
+public sealed record ShellSegment(string Text, bool WritesFile, bool ReadsHeredoc = false);
 
 /// <summary>
 /// Just enough shell parsing to judge a command line by its parts: <c>git status &amp;&amp; rm -rf x</c>
@@ -31,6 +32,7 @@ public static class ShellCommand
     {
         var current = new StringBuilder();
         var writesFile = false;
+        var readsHeredoc = false;
         var quote = '\0';
 
         // Heredocs started on the current line; their bodies begin after its newline, in order.
@@ -41,11 +43,12 @@ public static class ShellCommand
             var segment = current.ToString().Trim();
             if (segment.Length > 0)
             {
-                segments.Add(new ShellSegment(segment, writesFile));
+                segments.Add(new ShellSegment(segment, writesFile, readsHeredoc));
             }
 
             current.Clear();
             writesFile = false;
+            readsHeredoc = false;
         }
 
         for (var i = 0; i < text.Length; i++)
@@ -105,6 +108,7 @@ public static class ShellCommand
 
                 case '<' when i + 1 < text.Length && text[i + 1] == '<' && (i + 2 >= text.Length || text[i + 2] != '<'):
                     i = ReadHeredocStart(text, i, current, heredocs);
+                    readsHeredoc = true;
                     break;
 
                 case '\n':
@@ -430,15 +434,43 @@ public static class ShellCommand
         "shutdown", "reboot", "format", "del", "eval", "sh", "bash", "zsh", "pwsh", "powershell", "ssh", "scp",
     };
 
+    // Programs that run whatever code they're given: "always" for "python3*" would allow any script.
+    private static readonly HashSet<string> Interpreters = new(StringComparer.Ordinal)
+    {
+        "python", "python3", "python2", "py", "pypy3", "node", "deno", "bun", "tsx", "ts-node", "ruby", "perl",
+        "php", "lua", "Rscript", "julia", "osascript",
+    };
+
+    // Interpreter options followed by the code to run (python3 -c "...", node -e "...").
+    private static readonly HashSet<string> InlineCodeOptions = new(StringComparer.Ordinal)
+    {
+        "-c", "-e", "--eval", "-p", "--print", "-r", "-E",
+    };
+
     /// <summary>
     /// The rule "[a] always" saves for a command: its first word, plus the subcommand when there is
     /// one (<c>dotnet publish -c Release</c> → <c>dotnet publish*</c>, <c>npm run build</c> → <c>npm run build*</c>).
-    /// For destructive or catch-all commands (rm, sudo, curl, bash, ...) only the exact command.
+    /// For destructive or catch-all commands (rm, sudo, curl, bash, ...) only the exact command; for an
+    /// interpreter, the script or module it runs (<c>python3 tools/report.py*</c>, <c>python3 -m pytest*</c>).
+    /// Null when no rule would be safe: code passed inline or on stdin (<c>python3 -c ...</c>,
+    /// <c>python3 - &lt;&lt;'EOF'</c>) - a rule can't see the code, so it would approve any code - and
+    /// any command that reads a heredoc.
     /// </summary>
-    public static string SuggestPattern(ShellSegment segment)
+    public static string? SuggestPattern(ShellSegment segment)
     {
         var words = Words(segment.Text);
-        if (words.Count == 0 || segment.WritesFile || RiskyCommands.Contains(Path.GetFileName(words[0])))
+        if (words.Count == 0 || segment.ReadsHeredoc)
+        {
+            return null;
+        }
+
+        var program = Path.GetFileNameWithoutExtension(words[0]);
+        if (Interpreters.Contains(program))
+        {
+            return InterpreterPattern(words);
+        }
+
+        if (segment.WritesFile || RiskyCommands.Contains(Path.GetFileName(words[0])))
         {
             return segment.Text;
         }
@@ -459,5 +491,30 @@ public static class ShellCommand
         }
 
         return string.Join(' ', prefix) + "*";
+    }
+
+    /// <summary>"python3 -u tools/report.py --x" → "python3 -u tools/report.py*"; "python3 -m pytest -q" → "python3 -m pytest*"; inline code or stdin → null.</summary>
+    private static string? InterpreterPattern(List<string> words)
+    {
+        for (var i = 1; i < words.Count; i++)
+        {
+            var word = words[i];
+            if (word == "-" || InlineCodeOptions.Contains(word))
+            {
+                return null; // the code is on stdin or right here: nothing stable to allow
+            }
+
+            if (word == "-m" && i + 1 < words.Count)
+            {
+                return string.Join(' ', words.Take(i + 2)) + "*";
+            }
+
+            if (!word.StartsWith('-'))
+            {
+                return string.Join(' ', words.Take(i + 1)) + "*"; // the script file
+            }
+        }
+
+        return null; // just "python3": a REPL, or code piped in
     }
 }

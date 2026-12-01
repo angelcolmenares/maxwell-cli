@@ -65,10 +65,17 @@ public sealed class PermissionPolicyTests : IDisposable
     [InlineData("dotnet publish -c Release", "dotnet publish*")]
     [InlineData("npm run build --prod", "npm run build*")]
     [InlineData("git push origin main", "git push*")]
-    [InlineData("python3 script.py", "python3*")]
+    [InlineData("python3 script.py", "python3 script.py*")]               // interpreters: the script, not any code
+    [InlineData("python3 -u tools/report.py --month 11", "python3 -u tools/report.py*")]
+    [InlineData("python3 -m pytest -q", "python3 -m pytest*")]
+    [InlineData("node scripts/build.js", "node scripts/build.js*")]
+    [InlineData("/usr/bin/python3 x.py", "/usr/bin/python3 x.py*")]
+    [InlineData("python3 -c \"import os; os.remove('x')\"", null)]      // inline code: no rule can be safe
+    [InlineData("node -e \"require('fs').rmSync('x')\"", null)]
+    [InlineData("python3", null)]
     [InlineData("rm -rf build/", "rm -rf build/")]
     [InlineData("curl https://x.dev", "curl https://x.dev")]
-    public void Suggests_reasonable_always_rules(string command, string pattern) =>
+    public void Suggests_reasonable_always_rules(string command, string? pattern) =>
         Assert.Equal(pattern, ShellCommand.SuggestPattern(ShellCommand.Split(command).Single()));
 
     // ---- Rules ------------------------------------------------------------------------------
@@ -113,6 +120,18 @@ public sealed class PermissionPolicyTests : IDisposable
         policy.AllowAll = true;
         Assert.Equal(PermissionVerdict.Allow, Bash(policy, "rm -rf build").Verdict);
         Assert.Equal(PermissionVerdict.Deny, Bash(policy, "git push").Verdict); // deny still wins
+    }
+
+    [Fact]
+    public void Always_is_offered_only_when_every_command_has_a_safe_rule()
+    {
+        var policy = Policy();
+
+        Assert.Equal(["bash(npm test*)", "bash(python3 tools/a.py*)"], Bash(policy, "npm test && python3 tools/a.py").SuggestedRules);
+
+        var inline = Bash(policy, "npm test && python3 -c 'print(1)'");
+        Assert.Equal(PermissionVerdict.Ask, inline.Verdict);
+        Assert.Empty(inline.SuggestedRules); // only yes/no: a rule for the npm part would still leave this asking
     }
 
     [Fact]

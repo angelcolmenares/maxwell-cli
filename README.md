@@ -461,13 +461,17 @@ rules don't allow, the chat asks:
 - **[n]** refuses: the agent is told you said no and looks for another way.
 - **[a]** on bash saves an allow rule for that command (`dotnet publish*`; for destructive
   commands like `rm`, `curl` or `sudo` only the exact command) so it isn't asked again in this
-  project. On write/edit it accepts every edit inside the project for the rest of the session.
+  project. For an interpreter it's the script or module it runs, not the interpreter
+  (`python3 tools/report.py*`, `python3 -m pytest*`, `node scripts/build.js*`), since `python3*` would
+  allow any code. Code given inline or on stdin (`python3 -c ...`, `node -e ...`, a heredoc) gets no
+  "always" at all - a rule can't see the code - so each such script is approved on its own.
+  On write/edit it accepts every edit inside the project for the rest of the session.
 - **Read-only commands never ask:** `ls`, `cat`, `head`, `grep`, `find` (without `-delete`/`-exec`),
   `git status/log/diff/show/blame/branch`, `--version`... unless they redirect output into a file.
 - A command line is judged by its parts: in `git status && rm -rf build` both must be allowed,
   including commands inside `$(...)` and backticks. A heredoc's body is the command's input, not
-  commands: for `python3 - <<'EOF'` ... `EOF` the command is `python3` (the prompt shows the whole
-  script). Unless the delimiter is quoted, `$(...)` inside the body still counts, since bash runs it.
+  commands: `python3 - <<'EOF'` ... `EOF` is one command (the prompt shows the whole script).
+  Unless the delimiter is quoted, `$(...)` inside the body still counts, since bash runs it.
 
 **Rules** are `tool` or `tool(pattern)`. For bash the pattern is matched against each command
 (`*` = anything); for write/edit against the file path relative to the project (`*` = within a

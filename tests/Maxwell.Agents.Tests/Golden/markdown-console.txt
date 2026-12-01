@@ -5,8 +5,8 @@
 \e[0;1;4;95mRelease notes\e[0m
 \e[0;1;96mSummary\e[0m
 
-All \e[0;1m181\e[0m \e[0;1mtests\e[0m pass. A few notes, see\e[0;4;94m the README\e[0m \e[0;90m(https://github.com/x/y#readme)\e[0m
-and\e[0;4;94m https://x.dev\e[0m:
+All \e[0;1m181\e[0m \e[0;1mtests\e[0m pass. A few notes, see \e[0;4;94mthe README\e[0m \e[0;90m(https://github.com/x/y#readme)\e[0m
+and \e[0;4;94mhttps://x.dev\e[0m:
 
 \e[0;90m• \e[0;33mToolActivityTests\e[0m covers the \e[0;3mwrapper\e[0m and hook blocks
 \e[0;90m• \e[0mThe renderer wraps long list items under their own text instead of at column
@@ -43,8 +43,8 @@ Done.
 \e[0;1;4;95mRelease notes\e[0m
 \e[0;1;96mSummary\e[0m
 
-All \e[0;1m181\e[0m \e[0;1mtests\e[0m pass. A few notes, see\e[0;4;94m the README\e[0m \e[0;90m(https://github.com/x/y#readme)\e[0m
-and\e[0;4;94m https://x.dev\e[0m:
+All \e[0;1m181\e[0m \e[0;1mtests\e[0m pass. A few notes, see \e[0;4;94mthe README\e[0m \e[0;90m(https://github.com/x/y#readme)\e[0m
+and \e[0;4;94mhttps://x.dev\e[0m:
 
 \e[0;90m• \e[0;33mToolActivityTests\e[0m covers the \e[0;3mwrapper\e[0m and hook blocks
 \e[0;90m• \e[0mThe renderer wraps long list items under their own text instead of at column
@@ -83,9 +83,9 @@ first, then \e[0;3msummarize\e[0m them with
 \e[0;1;96mSummary\e[0m
 
 All \e[0;1m181\e[0m \e[0;1mtests\e[0m pass. A few notes,
-see\e[0;4;94m the README\e[0m
+see \e[0;4;94mthe README\e[0m
 \e[0;90m(https://github.com/x/y#readme)\e[0m
-and\e[0;4;94m https://x.dev\e[0m:
+and \e[0;4;94mhttps://x.dev\e[0m:
 
 \e[0;90m• \e[0;33mToolActivityTests\e[0m covers the
   \e[0;3mwrapper\e[0m and hook blocks
@@ -129,8 +129,8 @@ them with \e[0;33mcode\e[0m, \e[0;9mold\e[0m and *escaped*.
 \e[0;1;4;95mRelease notes\e[0m
 \e[0;1;96mSummary\e[0m
 
-All \e[0;1m181\e[0m \e[0;1mtests\e[0m pass. A few notes, see\e[0;4;94m the README\e[0m
-\e[0;90m(https://github.com/x/y#readme)\e[0m and\e[0;4;94m https://x.dev\e[0m:
+All \e[0;1m181\e[0m \e[0;1mtests\e[0m pass. A few notes, see \e[0;4;94mthe README\e[0m
+\e[0;90m(https://github.com/x/y#readme)\e[0m and \e[0;4;94mhttps://x.dev\e[0m:
 
 \e[0;90m• \e[0;33mToolActivityTests\e[0m covers the \e[0;3mwrapper\e[0m and hook blocks
 \e[0;90m• \e[0mThe renderer wraps long list items under their own text

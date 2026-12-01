@@ -24,13 +24,16 @@ public sealed class ShellHeredocTests
     }
 
     [Fact]
-    public void TheAlwaysRuleIsForTheProgramThatReadsTheScript()
+    public void AHeredocScriptIsApprovedEachTime_NoAlwaysRule()
     {
+        // A rule matches "python - <<'EOF'", never the script: an "always" would approve any future script.
         var check = new PermissionPolicy(Path.GetTempPath(), [], [])
             .Evaluate("bash", new Dictionary<string, object?> { ["command"] = PythonScript });
 
         Assert.Equal(PermissionVerdict.Ask, check.Verdict);
-        Assert.Equal(["bash(python*)"], check.SuggestedRules);
+        Assert.Empty(check.SuggestedRules);
+        Assert.True(ShellCommand.Split(PythonScript)[1].ReadsHeredoc);
+        Assert.Null(ShellCommand.SuggestPattern(ShellCommand.Split("bash <<EOF\nrm -rf x\nEOF")[0])); // risky or not
     }
 
     [Fact]

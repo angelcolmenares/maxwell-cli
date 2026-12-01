@@ -25,7 +25,9 @@ internal sealed class LineEditor
     // last draw used, so a shorter redraw can blank the leftovers.
     private int _originLeft;
     private int _originTop;
-    private int _drawnLength;
+    // Where the last drawing ended, in cells from the origin row's first column (row * width + column):
+    // what has to be blanked when the text gets shorter.
+    private int _drawnEnd;
 
     public LineEditor(string workingRoot)
         : this((line, cursor) => AttachmentPathCompleter.Complete(line, cursor, workingRoot))
@@ -93,7 +95,7 @@ internal sealed class LineEditor
             switch (result.Action)
             {
                 case EditAction.CancelLine:
-                    MoveCursorTo(_drawnLength);
+                    MoveToDrawnEnd(); // the text is already cleared: go past what's still on screen
                     Console.ForegroundColor = ConsoleColor.DarkGray;
                     Console.WriteLine("^C");
                     Console.ResetColor();
@@ -128,7 +130,7 @@ internal sealed class LineEditor
     {
         _originLeft = Console.CursorLeft;
         _originTop = Console.CursorTop;
-        _drawnLength = 0;
+        _drawnEnd = _originLeft;
     }
 
     private void Draw()
@@ -136,19 +138,22 @@ internal sealed class LineEditor
         var text = _state.Text;
         var width = Math.Max(1, Console.BufferWidth);
 
+        // Clear from the prompt's start to the end of the screen, then write: nothing of a longer previous
+        // text is left behind, even where the terminal draws a character wider than we count (some draw
+        // an emoji with a skin tone as two emoji). Cleared before writing, so a line that ends exactly at
+        // the last column isn't cut.
         Console.SetCursorPosition(_originLeft, _originTop);
+        Console.Write("\u001b[J");
         Console.Write(text);
-        var padding = Math.Max(0, _drawnLength - text.Length);
-        if (padding > 0)
-        {
-            Console.Write(new string(' ', padding));
-        }
+
+        var (endRow, endColumn) = Locate(text, text.Length, _originLeft, width);
+        var end = endRow * width + endColumn;
 
         // Writing past the bottom of the window scrolls it: shift the origin up by as many rows.
-        var written = text.Length + padding;
-        if (written > 0)
+        var reached = Math.Max(end, _drawnEnd);
+        if (reached > _originLeft)
         {
-            var lastRow = _originTop + (_originLeft + written - 1) / width;
+            var lastRow = _originTop + (reached - 1) / width;
             var overflow = lastRow - (Console.BufferHeight - 1);
             if (overflow > 0)
             {
@@ -156,16 +161,55 @@ internal sealed class LineEditor
             }
         }
 
-        _drawnLength = text.Length;
+        _drawnEnd = end;
         MoveCursorTo(_state.Cursor);
+    }
+
+    /// <summary>
+    /// Where the character at <paramref name="index"/> of <paramref name="text"/> lands on screen, as a row
+    /// (from the origin's) and column, when the text starts at <paramref name="originLeft"/> in a
+    /// <paramref name="width"/>-column terminal. Counts columns, not chars: emoji and CJK take two
+    /// (and a two-column character that doesn't fit at the end of a row wraps whole, as terminals do),
+    /// accents and joiners none.
+    /// </summary>
+    internal static (int Row, int Column) Locate(string text, int index, int originLeft, int width)
+    {
+        var (row, column) = (0, originLeft);
+        var elements = System.Globalization.StringInfo.GetTextElementEnumerator(text[..Math.Min(index, text.Length)]);
+        while (elements.MoveNext())
+        {
+            var cells = Maxwell.App.Rendering.Markdown.TextWidth.OfElement(elements.GetTextElement());
+            if (cells == 0)
+            {
+                continue;
+            }
+
+            if (column + cells > width)
+            {
+                (row, column) = (row + 1, 0);
+            }
+
+            column += cells;
+            if (column >= width)
+            {
+                (row, column) = (row + 1, 0);
+            }
+        }
+
+        return (row, column);
+    }
+
+    private void MoveToDrawnEnd()
+    {
+        var width = Math.Max(1, Console.BufferWidth);
+        Console.SetCursorPosition(_drawnEnd % width, Math.Clamp(_originTop + _drawnEnd / width, 0, Console.BufferHeight - 1));
     }
 
     private void MoveCursorTo(int index)
     {
         var width = Math.Max(1, Console.BufferWidth);
-        var offset = _originLeft + index;
-        var row = _originTop + offset / width;
-        var column = offset % width;
+        var (rowOffset, column) = Locate(_state.Text, index, _originLeft, width);
+        var row = _originTop + rowOffset;
 
         // The cursor sits just past a line that exactly fills the bottom row: scroll one line.
         if (row >= Console.BufferHeight)
