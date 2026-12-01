@@ -31,12 +31,19 @@ public sealed class ConversionContext
     /// <summary>How many archives deep this file is (a zip inside a zip is 2).</summary>
     public int Depth { get; init; }
 
+    /// <summary>
+    /// False (an @file attachment): big content may be sampled - a long sheet shows its first and last
+    /// rows - so one file doesn't fill the context. True (the <c>read</c> tool): everything.
+    /// </summary>
+    public bool Complete { get; init; }
+
     public ConversionContext For(string fileName) => new()
     {
         FileName = fileName,
         Converters = Converters,
         CancellationToken = CancellationToken,
         Depth = Depth + 1,
+        Complete = Complete,
     };
 }
 
@@ -74,7 +81,8 @@ public sealed class DocumentConverters
         _byExtension.TryGetValue(extension, out converter!);
 
     /// <summary>Converts a file on disk. Runs on the thread pool; checks <paramref name="cancellationToken"/> as it goes.</summary>
-    public Task<string> ConvertFileAsync(string path, CancellationToken cancellationToken = default)
+    /// <param name="complete">See <see cref="ConversionContext.Complete"/>.</param>
+    public Task<string> ConvertFileAsync(string path, CancellationToken cancellationToken = default, bool complete = false)
     {
         if (!TryGet(Path.GetExtension(path), out var converter))
         {
@@ -89,6 +97,7 @@ public sealed class DocumentConverters
                 FileName = Path.GetFileName(path),
                 Converters = this,
                 CancellationToken = cancellationToken,
+                Complete = complete,
             });
         }, cancellationToken);
     }

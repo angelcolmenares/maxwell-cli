@@ -461,7 +461,9 @@ rules don't allow, the chat asks:
 - **Read-only commands never ask:** `ls`, `cat`, `head`, `grep`, `find` (without `-delete`/`-exec`),
   `git status/log/diff/show/blame/branch`, `--version`... unless they redirect output into a file.
 - A command line is judged by its parts: in `git status && rm -rf build` both must be allowed,
-  including commands inside `$(...)` and backticks.
+  including commands inside `$(...)` and backticks. A heredoc's body is the command's input, not
+  commands: for `python3 - <<'EOF'` ... `EOF` the command is `python3` (the prompt shows the whole
+  script). Unless the delimiter is quoted, `$(...)` inside the body still counts, since bash runs it.
 
 **Rules** are `tool` or `tool(pattern)`. For bash the pattern is matched against each command
 (`*` = anything); for write/edit against the file path relative to the project (`*` = within a
@@ -646,7 +648,9 @@ What happens depends on the file:
 | Unknown binary | The external tool is tried; otherwise it's skipped with a warning |
 
 Inlined text is wrapped in `<attachment path="..." media-type="...">...</attachment>` and
-cut at 100,000 characters (the model is told to use its `read` tool for the rest).
+cut at 100,000 characters (the model is told to use its `read` tool for the rest - which works for
+the documents Maxwell converts itself too: `read` on a `.docx` or `.xlsx` returns its Markdown, complete,
+and pages through it like any file).
 Anything that can't be attached is reported both to you (`[attach] ...: skipped - reason`)
 and to the model, so it doesn't pretend to have read it. Expansion happens after the
 `OnUserPromptAsync` hooks run, and works the same in `maxwell-cli work` task descriptions.
@@ -671,7 +675,7 @@ and to the model, so it doesn't pretend to have read it. Expansion happens after
 | --- | --- |
 | Word `.docx` | Headings (from styles, also localized or custom ones based on a heading), bullet and numbered lists (nested), **bold** / *italic*, links, tables, image descriptions, footnotes and endnotes |
 | PowerPoint `.pptx` | Each slide as `<!-- Slide number: N -->`, its title as a heading, text (indented levels as bullets), tables, picture descriptions and speaker notes |
-| Excel `.xlsx .xlsm .xlsb .xls` | A `## Sheet` table per sheet, first row as header; formulas as their last computed value, dates as ISO dates; sheets over 2,000 rows are cut with a note |
+| Excel `.xlsx .xlsm .xlsb .xls` | A `## Sheet` table per sheet, first row as header; cells as their last computed value (10 significant digits), dates as ISO dates. For `.xlsx`/`.xlsm`, a summary of the formulas, one line per filled range: `` `B2:B731  =$B$1*A2/100/365` ``. A sheet over 50 rows attaches as its first 30 and last 10 rows plus its size, so one big sheet can't fill the context; `read` on the file gets every row |
 | `.html .htm .xhtml` | GitHub-flavoured Markdown; scripts, styles and base64 images dropped; the page's charset is respected |
 | `.epub` | Title and authors, then each chapter in reading order |
 | `.ipynb` | Markdown cells, code cells in fenced blocks, and their text output (shortened when long) |

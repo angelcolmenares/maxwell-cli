@@ -19,6 +19,7 @@ public sealed class ConversionGoldenTests
     [InlineData("report.docx")]
     [InlineData("deck.pptx")]
     [InlineData("sales.xlsx")]
+    [InlineData("prices.xlsx")] // like a workbook saved by Excel: shared formulas, cached values, a 731-row sheet
     [InlineData("legacy.xls")]
     [InlineData("page.html")]
     [InlineData("analysis.ipynb")]
@@ -375,6 +376,144 @@ public sealed class AttachmentConversionTests : IDisposable
         Assert.Equal(AttachmentKind.Converted, attachment.Kind);
         Assert.Equal("fake-markitdown", attachment.Converter);
         Assert.Equal("# converted scan.pdf\n", attachment.Text);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_dir, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+}
+
+/// <summary>Spreadsheets: long sheets sampled in attachments, complete for read; formulas summarized.</summary>
+public sealed class SpreadsheetTests
+{
+    private static readonly string Prices = Path.Combine(ConversionGoldenTests.FixturesDirectory(), "prices.xlsx");
+
+    [Fact]
+    public async Task AnAttachmentSamplesALongSheet_AndSaysHowToGetTheRest()
+    {
+        var markdown = await DocumentConverters.Default.ConvertFileAsync(Prices);
+
+        Assert.Contains("731 rows × 9 columns (rows 1–731). Showing rows 1–30 and 722–731; use the read tool", markdown, StringComparison.Ordinal);
+        Assert.Contains("[rows 31–721 not shown]", markdown, StringComparison.Ordinal);
+        Assert.InRange(markdown.Length, 1000, 8000);
+    }
+
+    [Fact]
+    public async Task ReadGetsEveryRow()
+    {
+        var markdown = await DocumentConverters.Default.ConvertFileAsync(Prices, complete: true);
+
+        Assert.DoesNotContain("not shown", markdown, StringComparison.Ordinal);
+        var sheet2 = markdown[markdown.IndexOf("## Sheet2", StringComparison.Ordinal)..];
+        Assert.Equal(731 + 1, sheet2.Split('\n').Count(line => line.StartsWith("| ", StringComparison.Ordinal))); // 731 rows + the "| --- |" line
+    }
+
+    [Fact]
+    public async Task FormulasAreSummarizedPerSheet()
+    {
+        var markdown = await DocumentConverters.Default.ConvertFileAsync(Prices);
+
+        Assert.Contains("- `E2:E4  =C2+D2`", markdown, StringComparison.Ordinal);
+        Assert.Contains("- `C5:E5  =SUM(C2:C4)`", markdown, StringComparison.Ordinal); // filled across
+        Assert.Contains("- `B2:B731  =$B$1*A2/100/365`", markdown, StringComparison.Ordinal); // a shared formula
+        Assert.Contains("- `A3:A731  =C2`", markdown, StringComparison.Ordinal);
+        Assert.Contains("- `I2  =G731`", markdown, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("A2+B2", 1, 0, "A3+B3")]
+    [InlineData("$B$1*A2/100/365", 5, 0, "$B$1*A7/100/365")]
+    [InlineData("SUM(C2:C4)", 0, 2, "SUM(E2:E4)")]
+    [InlineData("A$1+$A1", 2, 2, "C$1+$A3")]
+    [InlineData("\"A1 stays\"&A1", 1, 0, "\"A1 stays\"&A2")]
+    [InlineData("LOG10(A1)+Sheet2!B2", 1, 1, "LOG10(B2)+Sheet2!C3")]
+    public void SharedFormulasShift(string formula, int rows, int columns, string expected) =>
+        Assert.Equal(expected, SpreadsheetFormulas.Shift(formula, rows, columns));
+
+    [Fact]
+    public void SharedFormulasAcrossABlock_AreExpandedPerCell()
+    {
+        const string xml = """
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+              <row r="2"><c r="B2"><f t="shared" ref="B2:C3" si="0">A2*2</f><v>2</v></c><c r="C2"><f t="shared" si="0"/><v>4</v></c></row>
+              <row r="3"><c r="B3"><f t="shared" si="0"/><v>6</v></c><c r="C3"><f t="shared" si="0"/><v>12</v></c></row>
+              <row r="5"><c r="D5"><f>NOW()</f></c></row>
+            </sheetData></worksheet>
+            """;
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+        var cells = SpreadsheetFormulas.ReadCells(stream, default);
+
+        Assert.Contains((3, 3, "B3*2"), cells);
+        Assert.Equal(["B2:C3  =A2*2", "D5  =NOW()"], SpreadsheetFormulas.Summarize(cells));
+    }
+
+    [Fact]
+    public void ColumnNames()
+    {
+        Assert.Equal("A", SpreadsheetFormulas.ColumnName(1));
+        Assert.Equal("Z", SpreadsheetFormulas.ColumnName(26));
+        Assert.Equal("AA", SpreadsheetFormulas.ColumnName(27));
+        Assert.Equal("XFD", SpreadsheetFormulas.ColumnName(16384));
+        Assert.Equal(16384, SpreadsheetFormulas.ColumnIndex("XFD"));
+    }
+}
+
+/// <summary>The read tool on documents, binaries and text.</summary>
+public sealed class ReadToolDocumentTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("maxwell-read-").FullName;
+
+    [Fact]
+    public async Task ADocumentIsReadAsItsMarkdown_AndCanBePaged()
+    {
+        File.Copy(Path.Combine(ConversionGoldenTests.FixturesDirectory(), "prices.xlsx"), Path.Combine(_dir, "prices.xlsx"));
+        var read = new Maxwell.Agents.Tools.ReadFileTool(_dir);
+
+        var all = await read.Read("prices.xlsx");
+        Assert.StartsWith("prices.xlsx (XLSX converted to Markdown, ", all, StringComparison.Ordinal);
+        Assert.Contains("| 1275 |", all, StringComparison.Ordinal);
+
+        var page = await read.Read("prices.xlsx", startLine: 1, endLine: 3);
+        Assert.Equal(4, page.TrimEnd().Split('\n').Length); // the header line + 3
+        Assert.Contains("1\t## Sheet1", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task BinaryFilesGetAnError_NotGarbage()
+    {
+        await File.WriteAllBytesAsync(Path.Combine(_dir, "blob.bin"), [0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 13]);
+
+        var result = await new Maxwell.Agents.Tools.ReadFileTool(_dir).Read("blob.bin");
+
+        Assert.StartsWith("Error: blob.bin is a binary file (8 bytes)", result, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Utf16TextIsStillText()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_dir, "notes.txt"), "hola\nmundo\n", Encoding.Unicode);
+
+        var result = await new Maxwell.Agents.Tools.ReadFileTool(_dir).Read("notes.txt");
+
+        Assert.Contains("1\thola", result, StringComparison.Ordinal);
+        Assert.Contains("2\tmundo", result, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADamagedDocumentSaysWhy()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_dir, "broken.docx"), "nope");
+
+        var result = await new Maxwell.Agents.Tools.ReadFileTool(_dir).Read("broken.docx");
+
+        Assert.StartsWith("Error: broken.docx isn't a valid Office file", result, StringComparison.Ordinal);
     }
 
     public void Dispose()

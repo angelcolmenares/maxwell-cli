@@ -47,6 +47,9 @@ internal sealed class OfficePackage : IDisposable
         return XDocument.Load(reader);
     }
 
+    /// <summary>A part's raw stream (for streaming big parts with an XmlReader), or null if missing.</summary>
+    public Stream? Open(string path) => _zip.GetEntry(path.TrimStart('/'))?.Open();
+
     public XDocument RequiredPart(string path) =>
         Part(path) ?? throw new DocumentConversionException($"{FileName} has no {path}; it may be damaged or not a real {Path.GetExtension(FileName)} file");
 

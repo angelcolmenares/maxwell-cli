@@ -11,6 +11,8 @@ public sealed record ShellSegment(string Text, bool WritesFile);
 /// Just enough shell parsing to judge a command line by its parts: <c>git status &amp;&amp; rm -rf x</c>
 /// is two commands, and both must be allowed. Splits on <c>&amp;&amp; || ; | &amp;</c> and newlines
 /// outside quotes, and treats the insides of <c>$(...)</c> and backticks as commands of their own.
+/// A heredoc's body (<c>python - &lt;&lt;'EOF'</c> ... <c>EOF</c>) is the command's input, not commands -
+/// except for <c>$(...)</c>/backticks in it when the delimiter is unquoted, which the shell runs.
 ///
 /// This is a guard against mistakes and injected instructions, not a sandbox: shell is too rich to
 /// judge completely (an allowed <c>dotnet test</c> still runs the project's code). When in doubt
@@ -30,6 +32,9 @@ public static class ShellCommand
         var current = new StringBuilder();
         var writesFile = false;
         var quote = '\0';
+
+        // Heredocs started on the current line; their bodies begin after its newline, in order.
+        var heredocs = new List<(string Delimiter, bool StripTabs, bool Literal)>();
 
         void Flush()
         {
@@ -98,7 +103,21 @@ public static class ShellCommand
                     i = ReadRedirect(text, i, current, ref writesFile);
                     break;
 
-                case '\n' or ';':
+                case '<' when i + 1 < text.Length && text[i + 1] == '<' && (i + 2 >= text.Length || text[i + 2] != '<'):
+                    i = ReadHeredocStart(text, i, current, heredocs);
+                    break;
+
+                case '\n':
+                    Flush();
+                    if (heredocs.Count > 0)
+                    {
+                        i = SkipHeredocBodies(text, i + 1, heredocs, segments) - 1;
+                        heredocs.Clear();
+                    }
+
+                    break;
+
+                case ';':
                     Flush();
                     break;
 
@@ -118,6 +137,127 @@ public static class ShellCommand
         }
 
         Flush();
+    }
+
+    /// <summary>
+    /// Reads <c>&lt;&lt;DELIM</c>, <c>&lt;&lt;-DELIM</c>, <c>&lt;&lt; 'DELIM'</c> or <c>&lt;&lt;"DELIM"</c> starting at
+    /// <paramref name="index"/>, keeps it in the command's text, and remembers the delimiter. Returns the
+    /// index of its last character.
+    /// </summary>
+    private static int ReadHeredocStart(string text, int index, StringBuilder current, List<(string, bool, bool)> heredocs)
+    {
+        var i = index + 2;
+        var stripTabs = i < text.Length && text[i] == '-';
+        if (stripTabs)
+        {
+            i++;
+        }
+
+        while (i < text.Length && text[i] is ' ' or '\t') i++;
+
+        // The delimiter word; any quoting in it ('EOF', "EOF", \EOF, E"O"F) makes the body literal.
+        var delimiter = new StringBuilder();
+        var literal = false;
+        var quote = '\0';
+        for (; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quote != '\0')
+            {
+                if (c == quote) quote = '\0';
+                else delimiter.Append(c);
+            }
+            else if (c is '\'' or '"')
+            {
+                quote = c;
+                literal = true;
+            }
+            else if (c == '\\' && i + 1 < text.Length)
+            {
+                literal = true;
+                delimiter.Append(text[++i]);
+            }
+            else if (char.IsWhiteSpace(c) || c is ';' or '|' or '&' or '<' or '>' or ')')
+            {
+                break;
+            }
+            else
+            {
+                delimiter.Append(c);
+            }
+        }
+
+        current.Append(text, index, i - index);
+        if (delimiter.Length > 0)
+        {
+            heredocs.Add((delimiter.ToString(), stripTabs, literal));
+        }
+
+        return i - 1;
+    }
+
+    /// <summary>
+    /// Skips the bodies of <paramref name="heredocs"/>, which start at <paramref name="start"/> (the line after
+    /// the command). Returns where the shell continues reading commands. An unterminated body runs to the end.
+    /// </summary>
+    private static int SkipHeredocBodies(string text, int start, List<(string Delimiter, bool StripTabs, bool Literal)> heredocs, List<ShellSegment> segments)
+    {
+        var position = start;
+        foreach (var (delimiter, stripTabs, literal) in heredocs)
+        {
+            var body = new StringBuilder();
+            while (position < text.Length)
+            {
+                var newline = text.IndexOf('\n', position);
+                var lineEnd = newline < 0 ? text.Length : newline;
+                var line = text[position..lineEnd];
+                position = newline < 0 ? text.Length : newline + 1;
+
+                var candidate = (stripTabs ? line.TrimStart('\t') : line).TrimEnd('\r');
+                if (candidate == delimiter)
+                {
+                    break;
+                }
+
+                body.Append(line).Append('\n');
+            }
+
+            // Unquoted delimiter: the shell still runs $(...) and `...` inside the body.
+            if (!literal)
+            {
+                foreach (var substitution in Substitutions(body.ToString()))
+                {
+                    SplitInto(substitution, segments);
+                }
+            }
+        }
+
+        return position;
+    }
+
+    /// <summary>The commands inside <c>$(...)</c> and backticks in <paramref name="text"/> (not <c>$((...))</c> arithmetic).</summary>
+    private static IEnumerable<string> Substitutions(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\\')
+            {
+                i++;
+            }
+            else if (text[i] == '$' && i + 1 < text.Length && text[i + 1] == '(' && (i + 2 >= text.Length || text[i + 2] != '('))
+            {
+                var end = FindClosingParen(text, i + 2);
+                yield return text[(i + 2)..end];
+                i = end;
+            }
+            else if (text[i] == '`')
+            {
+                var end = text.IndexOf('`', i + 1);
+                end = end < 0 ? text.Length : end;
+                yield return text[(i + 1)..end];
+                i = end;
+            }
+        }
     }
 
     /// <summary>Consumes a redirection starting at the '&gt;' at <paramref name="index"/>; returns the index of its last character.</summary>

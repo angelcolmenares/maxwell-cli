@@ -360,9 +360,12 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         var truncated = text.Length > _options.MaxTextChars;
         if (truncated)
         {
+            // read shows text files and built-in conversions in full; an external tool's output it can't.
+            var rest = converter is null || converter == LoadedAttachment.BuiltInConverter
+                ? "use the read tool to see the rest"
+                : $"the rest isn't available through the read tool; run {converter} on the file with bash if you need it";
             text = text[.._options.MaxTextChars] +
-                   $"\n\n... [truncated: showing the first {_options.MaxTextChars:N0} of {text.Length:N0} characters; " +
-                   "use the read tool to see the rest]";
+                   $"\n\n... [truncated: showing the first {_options.MaxTextChars:N0} of {text.Length:N0} characters; {rest}]";
         }
 
         return new LoadedAttachment
