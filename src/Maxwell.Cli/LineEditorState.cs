@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Maxwell.Agents.Attachments;
 
@@ -99,7 +100,10 @@ internal sealed class LineEditorState(Func<string, int, PathCompletion?> complet
                     return new EditResult(EditAction.None);
                 }
 
-                _text.Remove(--Cursor, 1);
+                // A whole character: an emoji is two chars (or more: 👍🏽, 🇨🇴), an accent may be a second code point.
+                var previous = PreviousBoundary(Cursor);
+                _text.Remove(previous, Cursor - previous);
+                Cursor = previous;
                 return Redraw();
 
             case ConsoleKey.Delete:
@@ -108,15 +112,15 @@ internal sealed class LineEditorState(Func<string, int, PathCompletion?> complet
                     return new EditResult(EditAction.None);
                 }
 
-                _text.Remove(Cursor, 1);
+                _text.Remove(Cursor, NextBoundary(Cursor) - Cursor);
                 return Redraw();
 
             case ConsoleKey.LeftArrow:
-                Cursor = ctrl ? PreviousWordStart() : Math.Max(0, Cursor - 1);
+                Cursor = ctrl ? PreviousWordStart() : PreviousBoundary(Cursor);
                 return Redraw();
 
             case ConsoleKey.RightArrow:
-                Cursor = ctrl ? NextWordEnd() : Math.Min(_text.Length, Cursor + 1);
+                Cursor = ctrl ? NextWordEnd() : NextBoundary(Cursor);
                 return Redraw();
 
             case ConsoleKey.Home:
@@ -175,7 +179,7 @@ internal sealed class LineEditorState(Func<string, int, PathCompletion?> complet
 
                 if (Cursor < _text.Length)
                 {
-                    _text.Remove(Cursor, 1);
+                    _text.Remove(Cursor, NextBoundary(Cursor) - Cursor);
                 }
 
                 return Redraw();
@@ -184,7 +188,9 @@ internal sealed class LineEditorState(Func<string, int, PathCompletion?> complet
         if (key.KeyChar != '\0' && !char.IsControl(key.KeyChar))
         {
             _text.Insert(Cursor++, key.KeyChar);
-            return Redraw();
+
+            // An emoji arrives as two keys (a surrogate pair): draw once it's whole, not half a character.
+            return char.IsHighSurrogate(key.KeyChar) ? new EditResult(EditAction.None) : Redraw();
         }
 
         return new EditResult(EditAction.None);
@@ -265,6 +271,29 @@ internal sealed class LineEditorState(Func<string, int, PathCompletion?> complet
         SetText(target == _history.Count ? _draft : _history[target]);
         return Redraw();
     }
+
+    /// <summary>Where the character (grapheme cluster) before <paramref name="index"/> starts.</summary>
+    internal int PreviousBoundary(int index)
+    {
+        var text = _text.ToString();
+        var start = 0;
+        while (start < index)
+        {
+            var length = Math.Max(1, StringInfo.GetNextTextElementLength(text, start));
+            if (start + length >= index)
+            {
+                return start;
+            }
+
+            start += length;
+        }
+
+        return 0;
+    }
+
+    /// <summary>Where the character (grapheme cluster) at <paramref name="index"/> ends.</summary>
+    internal int NextBoundary(int index) =>
+        index >= _text.Length ? _text.Length : Math.Min(_text.Length, index + Math.Max(1, StringInfo.GetNextTextElementLength(_text.ToString(), index)));
 
     private EditResult DeletePreviousWord()
     {

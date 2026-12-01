@@ -71,6 +71,9 @@ internal sealed class MarkdownStreamWriter
     private bool _pendingSpace;
     private TextStyle _linkStyle;
 
+    // Whether a word of the link being written is out yet (so a space is inside the link, not before it).
+    private bool _linkWordWritten;
+
     // [link text](url) detection: 0 = none, 1 = in [text], 2 = saw ']', 3 = in (url).
     private int _bracketStage;
     private readonly StringBuilder _bracketText = new();
@@ -664,6 +667,7 @@ internal sealed class MarkdownStreamWriter
     private void EmitLink(string text, string url)
     {
         _linkStyle = TextStyle.Link;
+        _linkWordWritten = false;
         foreach (var ch in text)
         {
             FeedWordChar(ch);
@@ -723,7 +727,9 @@ internal sealed class MarkdownStreamWriter
 
         if (space > 0)
         {
-            WriteStyled(" ", _linkStyle == TextStyle.Link ? segments[0].Style : _blockStyle);
+            // Between two words of a link the space is part of it (underlined); before its first word it's
+            // the plain text's.
+            WriteStyled(" ", _linkStyle == TextStyle.Link && _linkWordWritten ? segments[0].Style : _blockStyle);
         }
 
         foreach (var segment in segments)
@@ -732,6 +738,7 @@ internal sealed class MarkdownStreamWriter
         }
 
         _pendingSpace = false;
+        _linkWordWritten = _linkStyle == TextStyle.Link;
     }
 
     // ---- Output ---------------------------------------------------------------------------------

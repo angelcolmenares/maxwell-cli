@@ -135,13 +135,16 @@ public sealed class PermissionPolicy
             .Where(s => !ShellCommand.IsReadOnly(s) && !allow.Any(r => r.Matches("bash", s.Text)))
             .ToList();
 
-        return notAllowed.Count == 0
-            ? new PermissionCheck(PermissionVerdict.Allow, null, command, [])
-            : new PermissionCheck(
-                PermissionVerdict.Ask,
-                null,
-                command,
-                notAllowed.Select(s => $"bash({ShellCommand.SuggestPattern(s)})").Distinct().ToList());
+        if (notAllowed.Count == 0)
+        {
+            return new PermissionCheck(PermissionVerdict.Allow, null, command, []);
+        }
+
+        // "Always" only when every command that asks has a safe rule; otherwise saving rules for some
+        // of them would still leave this line asking (and an inline script can't have a rule at all).
+        var patterns = notAllowed.Select(ShellCommand.SuggestPattern).ToList();
+        var suggested = patterns.Any(p => p is null) ? [] : patterns.Select(p => $"bash({p})").Distinct().ToList();
+        return new PermissionCheck(PermissionVerdict.Ask, null, command, suggested);
     }
 
     private PermissionCheck EvaluateFile(string tool, string path)
