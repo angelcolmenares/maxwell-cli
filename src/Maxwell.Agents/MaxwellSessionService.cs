@@ -226,6 +226,9 @@ public sealed class MaxwellSessionService
         {
             AgentToolProfile.SkillAuthoring => AgentToolset.CreateSkillAuthoringTools(_paths.HomeSkillsDir),
             AgentToolProfile.AgentAuthoring => AgentToolset.CreateAgentAuthoringTools(_paths, _config),
+            AgentToolProfile.LibraryAuthoring => AgentToolset.CreateLibraryAuthoringTools(
+                new LibraryTools(LoadLibraries(), _paths.WorkingRoot, LibraryTrust, () => null, LoadLibraries),
+                new LibraryAuthoringTools(_paths, LibraryTrust, () => PermissionPrompt, () => AllowAllTools)),
             _ => AgentToolset.CreateBuiltInTools(_paths.WorkingRoot, _converters),
         };
 
@@ -244,7 +247,7 @@ public sealed class MaxwellSessionService
             if (libraries.BuildInstructionsSection() is { } librarySection)
             {
                 instructions = $"{instructions}\n\n{librarySection}";
-                var libraryTools = new LibraryTools(libraries, _paths.WorkingRoot, LibraryTrust, () => LibraryApprover);
+                var libraryTools = new LibraryTools(libraries, _paths.WorkingRoot, LibraryTrust, () => LibraryApprover, LoadLibraries);
                 coreTools.AddRange(AgentToolset.CreateLibraryTools(libraryTools));
             }
         }

@@ -124,8 +124,11 @@ public sealed class LibraryCatalog
 
         if (Libraries.Count > MaxListedInPrompt)
         {
-            builder.AppendLine($"- ... and {Libraries.Count - MaxListedInPrompt} more; get_library with an unknown name lists them all.");
+            builder.AppendLine($"- ... and {Libraries.Count - MaxListedInPrompt} more; list_libraries searches them all.");
         }
+
+        builder.AppendLine();
+        builder.AppendLine("list_libraries shows them all again (with any added since this conversation started).");
 
         return builder.ToString().TrimEnd();
     }

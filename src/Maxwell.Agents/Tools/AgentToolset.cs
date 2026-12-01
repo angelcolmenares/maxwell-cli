@@ -16,6 +16,12 @@ public enum AgentToolProfile
 
     /// <summary>Skill-authoring tools plus instructions read/write and agents.json registration, no bash. For <see cref="MaxwellBootstrapper.AgentSmithAgentName"/>-style agent-authoring agents.</summary>
     AgentAuthoring,
+
+    /// <summary>
+    /// list/get/read/write/edit/validate/test libraries in the home or project scripts folder, no bash;
+    /// every write, edit and test run asks the user. For <see cref="MaxwellBootstrapper.LibrarySmithAgentName"/>.
+    /// </summary>
+    LibraryAuthoring,
 }
 
 /// <summary>
@@ -54,6 +60,7 @@ public static class AgentToolset
     /// <summary>get_library and run_library for the libraries in <paramref name="tools"/>' catalog.</summary>
     public static IReadOnlyList<AITool> CreateLibraryTools(Libraries.LibraryTools tools) =>
     [
+        AIFunctionFactory.Create(tools.ListLibraries, name: "list_libraries"),
         AIFunctionFactory.Create(tools.GetLibrary, name: "get_library"),
         AIFunctionFactory.Create(tools.RunLibrary, name: "run_library"),
     ];
@@ -126,6 +133,22 @@ public static class AgentToolset
                 description: "Add or update an agent's entry in agents.json."),
         ];
     }
+
+    /// <summary>
+    /// LibrarySmith's tools: the library catalog (list_libraries, get_library) plus authoring
+    /// (read/write/edit/validate/test_library). No bash: test_library runs only the library being
+    /// written, and only after the user says yes.
+    /// </summary>
+    public static IReadOnlyList<AITool> CreateLibraryAuthoringTools(Libraries.LibraryTools catalog, Libraries.LibraryAuthoringTools authoring) =>
+    [
+        AIFunctionFactory.Create(catalog.ListLibraries, name: "list_libraries"),
+        AIFunctionFactory.Create(catalog.GetLibrary, name: "get_library"),
+        AIFunctionFactory.Create(authoring.ReadLibrary, name: "read_library"),
+        AIFunctionFactory.Create(authoring.WriteLibrary, name: "write_library"),
+        AIFunctionFactory.Create(authoring.EditLibrary, name: "edit_library"),
+        AIFunctionFactory.Create(authoring.ValidateLibrary, name: "validate_library"),
+        AIFunctionFactory.Create(authoring.TestLibrary, name: "test_library"),
+    ];
 
     /// <summary>
     /// The task board tools (create_task, list_tasks, claim_task, complete_task,
