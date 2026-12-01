@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
-using Maxwell.Agents.Conversion;
+using Maxwell.Conversion;
 
 namespace Maxwell.Agents.Attachments;
 
@@ -380,48 +380,8 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         };
     }
 
-    /// <summary>Text if the bytes are valid UTF-8 (BOM optional) with no NUL characters; binary otherwise.</summary>
-    internal static bool TryDecodeText(byte[] bytes, out string text)
-    {
-        text = string.Empty;
-        var span = bytes.AsSpan();
-        if (span.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }))
-        {
-            span = span[3..];
-        }
-
-        if (span.IndexOf((byte)0) >= 0)
-        {
-            return false;
-        }
-
-        try
-        {
-            text = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(span);
-            return true;
-        }
-        catch (DecoderFallbackException)
-        {
-            // Probably Latin-1/Windows-1252 text or a binary format. Accept it as Latin-1 only if it
-            // is overwhelmingly printable, so legacy-encoded text still works but binaries don't.
-            var printable = 0;
-            foreach (var b in span)
-            {
-                if (b is >= 0x20 or (byte)'\n' or (byte)'\r' or (byte)'\t')
-                {
-                    printable++;
-                }
-            }
-
-            if (span.Length > 0 && printable >= span.Length * 0.95)
-            {
-                text = Encoding.Latin1.GetString(span);
-                return true;
-            }
-
-            return false;
-        }
-    }
+    /// <summary>See <see cref="TextBytes.TryDecode"/>.</summary>
+    internal static bool TryDecodeText(byte[] bytes, out string text) => TextBytes.TryDecode(bytes, out text);
 
     private static bool LooksLikeText(string text)
     {
@@ -459,10 +419,5 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         return lines.Length == 0 ? "(no error output)" : lines[^1];
     }
 
-    public static string FormatBytes(long bytes) => bytes switch
-    {
-        < 1024 => $"{bytes} B",
-        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KB",
-        _ => $"{bytes / (1024.0 * 1024):0.#} MB",
-    };
+    public static string FormatBytes(long bytes) => TextBytes.FormatSize(bytes);
 }

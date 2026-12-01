@@ -1,7 +1,7 @@
 using AngleSharp.Html.Parser;
 using ReverseMarkdown;
 
-namespace Maxwell.Agents.Conversion;
+namespace Maxwell.Conversion;
 
 /// <summary>
 /// HTML → Markdown (GitHub flavour) with ReverseMarkdown: headings, emphasis, links, lists, tables, code

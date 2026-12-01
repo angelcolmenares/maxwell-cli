@@ -1,7 +1,7 @@
 using System.Text;
 using System.Xml.Linq;
 
-namespace Maxwell.Agents.Conversion;
+namespace Maxwell.Conversion;
 
 /// <summary>
 /// Word (.docx) → Markdown: headings (from the paragraph's style or outline level), bullet and numbered

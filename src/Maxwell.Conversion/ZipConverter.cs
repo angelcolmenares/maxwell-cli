@@ -1,8 +1,7 @@
 using System.IO.Compression;
 using System.Text;
-using Maxwell.Agents.Attachments;
 
-namespace Maxwell.Agents.Conversion;
+namespace Maxwell.Conversion;
 
 /// <summary>
 /// Zip archive → Markdown: a <c>## File: path</c> section per file, converted with the other built-in
@@ -52,7 +51,7 @@ internal sealed class ZipConverter : IDocumentConverter
 
                 if (entry.Length > MaxEntryBytes || total + entry.Length > MaxTotalBytes)
                 {
-                    output.Append($"({AttachmentLoader.FormatBytes(entry.Length)}, too big to include)\n\n");
+                    output.Append($"({TextBytes.FormatSize(entry.Length)}, too big to include)\n\n");
                     continue;
                 }
 
@@ -96,12 +95,12 @@ internal sealed class ZipConverter : IDocumentConverter
             }
         }
 
-        if (AttachmentLoader.TryDecodeText(bytes, out var text))
+        if (TextBytes.TryDecode(bytes, out var text))
         {
             return text.TrimEnd();
         }
 
-        return $"(binary file, {AttachmentLoader.FormatBytes(bytes.Length)}, not converted)";
+        return $"(binary file, {TextBytes.FormatSize(bytes.Length)}, not converted)";
     }
 
     /// <summary>Reads an entry, refusing to go past <paramref name="limit"/> whatever its header claims.</summary>
@@ -115,7 +114,7 @@ internal sealed class ZipConverter : IDocumentConverter
         {
             if (buffer.Length + read > limit)
             {
-                throw new InvalidDataException($"it expands past {AttachmentLoader.FormatBytes(limit)}");
+                throw new InvalidDataException($"it expands past {TextBytes.FormatSize(limit)}");
             }
 
             buffer.Write(chunk, 0, read);

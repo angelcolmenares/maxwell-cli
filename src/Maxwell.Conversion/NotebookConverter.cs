@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 
-namespace Maxwell.Agents.Conversion;
+namespace Maxwell.Conversion;
 
 /// <summary>
 /// Jupyter notebook (.ipynb) → Markdown: Markdown cells as they are, code cells as fenced blocks in the

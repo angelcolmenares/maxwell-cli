@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
-namespace Maxwell.Agents.Conversion;
+namespace Maxwell.Conversion;
 
 /// <summary>
 /// The formulas of an .xlsx workbook, summarized per sheet. A formula filled down (or across) is one

@@ -1,6 +1,6 @@
 using System.ComponentModel;
 using System.Text;
-using Maxwell.Agents.Conversion;
+using Maxwell.Conversion;
 
 namespace Maxwell.Agents.Tools;
 

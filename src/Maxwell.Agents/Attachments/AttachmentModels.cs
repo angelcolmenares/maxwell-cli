@@ -99,7 +99,7 @@ public sealed class AttachmentOptions
     public int MaxDirectoryEntries { get; init; } = 200;
 
     /// <summary>The built-in converters (Word, PowerPoint, Excel, HTML, EPUB, notebooks, zip).</summary>
-    public Conversion.DocumentConverters Converters { get; init; } = Conversion.DocumentConverters.Default;
+    public Maxwell.Conversion.DocumentConverters Converters { get; init; } = Maxwell.Conversion.DocumentConverters.Default;
 
     /// <summary>
     /// External converter for formats the built-in ones don't cover (and for files they fail on): run as

@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using ExcelDataReader;
 
-namespace Maxwell.Agents.Conversion;
+namespace Maxwell.Conversion;
 
 /// <summary>
 /// Excel (.xlsx, .xlsm, .xlsb and the old binary .xls) → Markdown: per sheet, a <c>## Sheet</c> heading,

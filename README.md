@@ -13,8 +13,11 @@ maxwell/
     Maxwell.App/       what the front ends share: the command line (System.CommandLine), startup, the
                        `work`, `tasks` and `libraries` commands, console rendering (Markdown, tool activity)
     Maxwell.Cli/       maxwell-cli: the console chat (line editor, prompts, Ctrl+C/Esc handling)
+    Maxwell.Conversion/ documents → Markdown for the model (Word, PowerPoint, Excel, HTML, EPUB,
+                       notebooks, zip); used by attachments and the read tool, depends on nothing in Maxwell
   tests/
-    Maxwell.Agents.Tests/   xunit tests
+    Maxwell.Agents.Tests/       xunit tests
+    Maxwell.Conversion.Tests/   the converters, with sample documents and their expected Markdown
     skill-scripts/          Node tests for the web-search skill's scripts
 ```
 

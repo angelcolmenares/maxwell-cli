@@ -1,7 +1,7 @@
 using System.Text;
 using System.Xml.Linq;
 
-namespace Maxwell.Agents.Conversion;
+namespace Maxwell.Conversion;
 
 /// <summary>
 /// PowerPoint (.pptx) → Markdown, slide by slide in presentation order: a <c>&lt;!-- Slide number: N --&gt;</c>

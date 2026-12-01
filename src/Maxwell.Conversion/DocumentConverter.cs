@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Maxwell.Agents.Conversion;
+namespace Maxwell.Conversion;
 
 /// <summary>
 /// Turns one document format into Markdown for the model, in-process (no Python, no external tool).

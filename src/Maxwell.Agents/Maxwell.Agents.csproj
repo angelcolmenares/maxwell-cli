@@ -21,7 +21,6 @@
 
   <ItemGroup>
     <!-- Core Microsoft Agent Framework -->
-    <PackageReference Include="ExcelDataReader" Version="3.9.0" />
     <PackageReference Include="Microsoft.Agents.AI" Version="1.28.0" />
 
     <!-- Provider wrapper. We use the OpenAI-flavoured toolkit package because
@@ -34,7 +33,11 @@
          feed, remove this reference and the code in SkillLoader.cs - skills are an
          additive, best-effort feature and are not required for the CLI to work. -->
     <PackageReference Include="AgentSkillsDotNet" Version="*" />
-    <PackageReference Include="ReverseMarkdown" Version="6.3.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Documents → Markdown, for @file attachments and the read tool. -->
+    <ProjectReference Include="..\Maxwell.Conversion\Maxwell.Conversion.csproj" />
   </ItemGroup>
 
 </Project>

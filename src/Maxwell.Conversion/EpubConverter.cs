@@ -4,7 +4,7 @@ using System.Xml;
 using System.Xml.Linq;
 using AngleSharp.Html.Parser;
 
-namespace Maxwell.Agents.Conversion;
+namespace Maxwell.Conversion;
 
 /// <summary>
 /// EPUB → Markdown: the title and authors, then each chapter in reading order (the spine), converted
