@@ -24,11 +24,16 @@ public sealed class TaskBoardTool(TaskStore store, MaxwellConfigRepository confi
         "This only records the task - it does NOT run it and you will not get a result in this conversation. " +
         "The assigned agent picks it up later (the user runs `maxwell-cli work`). Make the description " +
         "self-contained: the assignee starts from a fresh session and sees only what you write here, " +
-        "so include file paths, requirements, and what 'done' looks like.")]
+        "so include file paths, requirements, and what 'done' looks like. " +
+        "Files: use absolute paths. Put @ in front of each existing file the assignee must read " +
+        "(@C:\\data\\photo.jpg, or @\"C:\\my docs\\report.pdf\" when the path has spaces) - it is attached " +
+        "when the task starts, so images, PDFs and documents arrive ready to use. Do NOT put @ in front of " +
+        "files the task creates or overwrites, or of folders (the assignee lists those itself).")]
     public string CreateTask(
         [Description("Name of the agent that should do the work - must be an agent defined in agents.json.")]
         string assignedAgent,
-        [Description("A complete, self-contained description of the work.")]
+        [Description("A complete, self-contained description of the work. Input files as @absolute-path " +
+                     "(attached when the task starts); output files and folders as plain absolute paths, no @.")]
         string description)
     {
         if (string.IsNullOrWhiteSpace(description))

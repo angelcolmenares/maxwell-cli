@@ -169,6 +169,42 @@ public sealed class ContextSessionTests : IAsyncDisposable
         Assert.DoesNotContain(events, e => e is ContextCompacting);
     }
 
+    [Fact]
+    public async Task WorkAttachesTheTasksAtFiles_AndTheSystemPromptDescribesTheEnvironment()
+    {
+        var service = CreateService();
+        var work = Path.Combine(_root, "work");
+        var image = Path.Combine(work, "ciudad.png");
+        File.WriteAllBytes(image, [0x89, (byte)'P', (byte)'N', (byte)'G', 1, 2, 3, 4]);
+        var output = Path.Combine(work, "ciudad.md");
+
+        // What create_task's instructions ask for: @ on the input, a plain path for the output.
+        service.Tasks.Create(service.GetProjectId(), "Maxwell", "Maxwell", $"Describe @{image} and save the description to {output}");
+
+        List<StreamEvent> events = [];
+        await new Work.WorkRunner(service).RunAsync(new Work.WorkOptions(), new CollectingObserver(events));
+
+        var first = _server.Requests.First(r => r["tools"] is not null);
+        var messages = first["messages"]!.AsArray();
+
+        var system = (string)messages.First(m => (string?)m!["role"] == "system")!["content"]!;
+        Assert.Contains("## Environment", system);
+        Assert.Contains($"- Working directory: {work}", system);
+
+        var parts = messages.Last(m => (string?)m!["role"] == "user")!["content"]!.AsArray();
+        var imagePart = Assert.Single(parts, p => (string?)p!["type"] == "image_url");
+        Assert.StartsWith("data:image/png;base64,", (string)imagePart!["image_url"]!["url"]!);
+
+        // The output path has no @, so it isn't reported as a missing attachment.
+        Assert.DoesNotContain(events, e => e is AttachmentsMissing);
+        Assert.Contains(events, e => e is AttachmentLoaded);
+    }
+
+    private sealed class CollectingObserver(List<StreamEvent> events) : Work.IWorkObserver
+    {
+        public void OnEvent(WorkItem task, StreamEvent streamEvent) => events.Add(streamEvent);
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _server.DisposeAsync();

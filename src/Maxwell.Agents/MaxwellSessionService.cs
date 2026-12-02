@@ -209,12 +209,6 @@ public sealed class MaxwellSessionService
             instructions = $"{instructions}\n\n{extraInstructions}";
         }
 
-        var queueSection = request.IncludeTaskQueue ? BuildTaskQueueSection(project.Id, agentConfig.Name) : null;
-        if (queueSection is not null)
-        {
-            instructions = $"{instructions}\n\n{queueSection}";
-        }
-
         // Every agent gets a tool profile for free (Filesystem by default; see
         // AgentConfig.ToolProfile), rooted appropriately for that profile. These,
         // plus the skill mechanism's own tools, are the agent's "core" tools:
@@ -222,6 +216,15 @@ public sealed class MaxwellSessionService
         var profile = Enum.TryParse<AgentToolProfile>(agentConfig.ToolProfile, ignoreCase: true, out var parsedProfile)
             ? parsedProfile
             : AgentToolProfile.Filesystem;
+
+        // OS, shell, working directory and date. Only the Filesystem profile has a bash tool.
+        instructions = $"{instructions}\n\n{EnvironmentSection.Build(_paths.WorkingRoot, includeShell: profile == AgentToolProfile.Filesystem)}";
+
+        var queueSection = request.IncludeTaskQueue ? BuildTaskQueueSection(project.Id, agentConfig.Name) : null;
+        if (queueSection is not null)
+        {
+            instructions = $"{instructions}\n\n{queueSection}";
+        }
 
         IReadOnlyList<AITool> builtInTools = profile switch
         {
