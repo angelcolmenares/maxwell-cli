@@ -118,6 +118,10 @@ frees it.
   permissions.json                      # deny rules only - a project can't grant itself permissions
 ```
 
+Whatever the instructions say, Maxwell appends a short **Environment** section to them: the
+operating system, the shell behind the `bash` tool (on Windows: Git Bash, so paths are `C:/...`
+or `/c/...`, not WSL's `/mnt/c/...`), the working directory and today's date.
+
 `ProjectId` is derived from the full, sanitized path of the working directory
 (so two folders named e.g. `app` in different locations get separate session
 histories). `{HomeDirectory}/.maxwell` is bootstrapped on first run with a
@@ -895,6 +899,14 @@ assigned agent picks the work up either way:
   [permission rules](#permissions) allow them (or with `--allow-all`), and
   project [libraries](#libraries) only once approved (`maxwell-cli libraries
   trust <name>`); anything else is refused and the agent is told why.
+- **Files in task descriptions.** `create_task` tells agents to write absolute
+  paths, with `@` in front of the files the assignee must read and without it
+  for the files the task writes:
+  *"Describe `@C:\data\ciudad.jpeg` and save the description to `C:\data\ciudad.md`"*.
+  `work` expands `@` references like a chat prompt does, so the image (or PDF,
+  spreadsheet, ...) is attached when the task starts - which matters for
+  images, since `read` only shows text and documents. Folders are named
+  without `@`; the assignee lists them itself.
 - Or just open the assigned agent interactively: its open tasks are listed in
   its instructions at session start, so it can tell you about them and work
   through them with you.
