@@ -42,6 +42,9 @@ public static class MaxwellHost
                 case MaxwellCommand.Libraries:
                     return LibrariesConsole.Run(service, options.TrustLibrary);
 
+                case MaxwellCommand.Workflow:
+                    return await WorkflowConsole.RunAsync(service, options);
+
                 default:
                     var session = await service.ResolveAsync(new SessionResolutionRequest
                     {

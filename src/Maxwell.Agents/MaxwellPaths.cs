@@ -69,6 +69,14 @@ public sealed class MaxwellPaths
     /// <summary>Which project libraries the user approved - see <see cref="Libraries.LibraryTrustStore"/>.</summary>
     public string TrustedLibrariesFile => Path.Combine(HomeMaxwellDir, "trusted-libraries.json");
 
+    /// <summary>Workflows: <c>{name}.yaml</c> files. Project ones need approval, kept in <see cref="TrustedWorkflowsFile"/>.</summary>
+    public string HomeWorkflowsDir => Path.Combine(HomeMaxwellDir, "workflows");
+    public string WorkingWorkflowsDir => Path.Combine(WorkingMaxwellDir, "workflows");
+    public string TrustedWorkflowsFile => Path.Combine(HomeMaxwellDir, "trusted-workflows.json");
+
+    /// <summary>One JSON file per workflow run (plus a failure report when one failed).</summary>
+    public string GetWorkflowRunsDir(string projectId) => Path.Combine(GetProjectDir(projectId), "workflow-runs");
+
     public string WorkingProjectFile => Path.Combine(WorkingMaxwellDir, "project.json");
     public string WorkingSkillsDir => Path.Combine(WorkingMaxwellDir, "skills");
     public string WorkingInstructionsDir => Path.Combine(WorkingMaxwellDir, "instructions");

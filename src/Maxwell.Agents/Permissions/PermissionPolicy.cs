@@ -180,6 +180,15 @@ public sealed class PermissionPolicy
         return new PermissionCheck(PermissionVerdict.Ask, null, subject, []);
     }
 
+    /// <summary>Adds allow rules to this policy only, without saving them (a workflow's own rules during its steps).</summary>
+    public void AddTemporaryAllowRules(IEnumerable<string> rules)
+    {
+        lock (_gate)
+        {
+            _allow.AddRange(rules.Select(PermissionRule.TryParse).OfType<PermissionRule>().Where(rule => !_allow.Any(existing => existing.Text == rule.Text)));
+        }
+    }
+
     /// <summary>Adds allow rules and saves them to this project's user rules file.</summary>
     public void AddAllowRules(IEnumerable<string> rules)
     {

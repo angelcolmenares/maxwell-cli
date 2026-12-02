@@ -96,6 +96,14 @@ public sealed class WorkRunner(MaxwellSessionService service)
         return new WorkSummary(done, failed, PendingFor(options, projectId).Count(), canceled);
     }
 
+    /// <summary>
+    /// Runs one task now, the way `work` does (fresh session, unattended prompt, one nudge), and
+    /// returns it Done or Failed. Workflows use this for their agent steps. A cancel propagates as
+    /// <see cref="OperationCanceledException"/> with the task left InProgress for the caller to settle.
+    /// </summary>
+    public Task<WorkItem> RunTaskAsync(WorkItem task, IWorkObserver observer, CancellationToken cancellationToken = default) =>
+        RunOneAsync(service.GetProjectId(), task, observer, cancellationToken);
+
     private IEnumerable<WorkItem> PendingFor(WorkOptions options, string projectId) =>
         service.Tasks.Load(projectId)
             .Where(t => t.Status == WorkItemStatus.Pending

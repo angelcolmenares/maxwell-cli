@@ -119,6 +119,12 @@ public sealed class MaxwellSessionService
     /// </summary>
     public bool AllowAllTools { get; set; }
 
+    /// <summary>
+    /// Allow rules added (not saved) to the permissions of sessions resolved from now on - a workflow
+    /// sets its <c>permissions:</c> here for its agent steps and clears them afterwards.
+    /// </summary>
+    public IReadOnlyList<string>? ExtraAllowRules { get; set; }
+
     /// <summary>Approved project libraries ({Home}/.maxwell/trusted-libraries.json).</summary>
     public LibraryTrustStore LibraryTrust => new(_paths.TrustedLibrariesFile);
 
@@ -141,6 +147,12 @@ public sealed class MaxwellSessionService
 
     /// <summary>The task board store - used by <see cref="Work.WorkRunner"/> and the CLI's `tasks`/`work` commands.</summary>
     public TaskStore Tasks => _tasks;
+
+    /// <summary>Where everything lives (home and working folders).</summary>
+    public MaxwellPaths Paths => _paths;
+
+    /// <summary>The agents in agents.json.</summary>
+    public IReadOnlyList<AgentConfig> LoadAgents() => _config.LoadAgents();
 
     /// <summary>The id of the project (working directory) this process is running in, creating its .maxwell folders if needed.</summary>
     public string GetProjectId() => _bootstrapper.EnsureWorkingStructure().Id;
@@ -295,6 +307,10 @@ public sealed class MaxwellSessionService
         var toolActivity = new ToolActivityRelay();
         var permissions = PermissionPolicy.Load(_paths, project.Id);
         permissions.AllowAll = AllowAllTools;
+        if (ExtraAllowRules is { Count: > 0 } extraRules)
+        {
+            permissions.AddTemporaryAllowRules(extraRules);
+        }
         List<AITool> tools = WrapTools(coreTools, hookSession, toolActivity, permissions);
 
         if (catalogTools.Count > 0)

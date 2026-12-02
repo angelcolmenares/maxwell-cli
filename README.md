@@ -35,6 +35,7 @@ maxwell/
 - [Attaching files with `@`](#attaching-files-with-)
 - [Libraries](#libraries) (runnable scripts agents can discover and use), [LibrarySmith](#librarysmith)
 - [Tasks and `maxwell-cli work`](#tasks-and-maxwell-cli-work)
+- [Workflows](#workflows) (steps Maxwell runs in order, stopping, diagnosing and alerting on failure)
 - [Tool discovery](#tool-discovery) (how agents find tools; not web search)
 - [Plugins](#plugins)
 - [Hooks](#hooks)
@@ -69,6 +70,9 @@ maxwell-cli work --allow-all
 maxwell-cli tasks           # list this project's task board
 maxwell-cli libraries       # list the libraries (see Libraries)
 maxwell-cli libraries trust deploy.sh
+maxwell-cli workflow list   # workflows, and whether they can run (see Workflows)
+maxwell-cli workflow run sales-report -i file=data/q3.csv
+maxwell-cli workflow resume wf-20261202-143000-a1b2
 maxwell-cli --help          # every command has its own help: maxwell-cli work --help, ...
 ```
 
@@ -102,11 +106,14 @@ frees it.
   seeded-agents.json        # built-in agents already added to agents.json (so a deleted one stays deleted)
   scripts/                   # your libraries, every project (see Libraries)
   trusted-libraries.json     # project libraries you approved (path + SHA-256)
+  workflows/                 # your workflows, every project (see Workflows)
+  trusted-workflows.json     # project workflows you approved (path + SHA-256)
   cache/conversions/         # converted documents, reused while a file is unchanged (safe to delete)
   permissions.json           # your allow/deny rules, every project (see Permissions)
   projects/{ProjectId}/
     sessions.json            # index: id, title, agent, timestamps
     tasks.json               # the project's shared task board (see Tasks)
+    workflow-runs/           # one {runId}.json per workflow run, plus {runId}-failure.md reports
     {sessionId}.json         # full transcript + serialized AgentSession
     permissions.json         # your allow/deny rules for this project ("[a] always" saves here)
 
@@ -115,6 +122,7 @@ frees it.
   skills/{AgentName}/                   # optional additions to the Home skills
   instructions/{AgentName}.md           # optional override of the Home instructions
   scripts/                              # the project's libraries (approved before first run)
+  workflows/                            # the project's workflows (approved before first run)
   permissions.json                      # deny rules only - a project can't grant itself permissions
 ```
 
@@ -919,6 +927,121 @@ what the agent did).
 
 A task left `InProgress` by a crashed run isn't retried automatically - edit
 its `status` back to `pending` in `tasks.json` to re-run it.
+
+## Workflows
+
+A workflow is a list of steps that **Maxwell** runs in order - not a model - so a step can't be
+skipped, repeated or reported done when it failed. Steps are agents (with their skills), libraries,
+or shell commands. When one fails the run stops, an agent can diagnose why, a report is written, an
+alert is sent, and once you've fixed the cause, `workflow resume` continues from the failed step.
+
+```yaml
+# .maxwell/workflows/sales-report.yaml   (or ~/.maxwell/workflows/ for every project)
+description: Clean the quarter's sales, chart them, write the report
+inputs:
+  file: { description: The quarter's sales CSV }   # no default: required (-i file=...)
+  out: { default: out/report.md }
+permissions: ["write(out/**)", "write(charts/**)"]  # allow rules for this workflow's agent steps
+steps:
+  - id: clean
+    library: clean-sales.py                         # a library: success = exit code 0
+    args: ["{{inputs.file}}", "data/sales.csv"]
+  - id: charts
+    agent: ChartMaker                               # an agent: success = complete_task
+    task: Chart @data/sales.csv into charts/. Cleaning said - {{steps.clean.result}}
+    retries: 1
+  - id: report
+    agent: Writer
+    task: |
+      Write the report to {{inputs.out}} using the charts in charts/.
+      Charts: {{steps.charts.result}}
+  - id: check
+    run: test -s {{inputs.out}}                     # a bash command: success = exit code 0
+    timeout_seconds: 30
+on_failure:
+  diagnose: Supervisor                              # optional: an agent that investigates
+  notify:                                           # optional: how the alert is sent
+    library: notify-teams.ps1
+    args: ["{{failure.step}}", "{{failure.report}}"]
+```
+
+```
+$ maxwell-cli workflow run sales-report -i file=data/q3.csv
+▶ [1/4] clean → library clean-sales.py
+  │ kept 812 data rows -> data/sales.csv
+✔ clean (0.4s)
+▶ [2/4] charts → agent ChartMaker
+  ...
+✘ charts (14.2s): charts/ isn't writable
+🔎 Supervisor is diagnosing the failure (read-only)…
+📣 sending the alert: library notify-teams.ps1
+✘ sales-report failed at step charts (run wf-20261202-143000-a1b2)
+Diagnosis:
+  Cause: ...
+report: ~/.maxwell/projects/<id>/workflow-runs/wf-20261202-143000-a1b2-failure.md
+Fix the cause, then continue with: maxwell-cli workflow resume wf-20261202-143000-a1b2
+```
+
+**Steps.** Each step has an `id` and exactly one of:
+
+- `agent:` + `task:` - the agent does the task the way `maxwell-cli work` runs one: a fresh session,
+  unattended, ending with `complete_task` (the step's result) or `fail_task`. It's a real task on the
+  board (`maxwell-cli tasks` shows it, created by `workflow <name> (<run id>)`), started at once, so
+  `work` never picks it up. Files the agent must read go with `@` in the task, as in any task.
+- `library:` + `args:` - a [library](#libraries), each argument one argv entry. Its output is its result.
+- `run:` - a bash command (Git Bash on Windows) in the working directory. Its output is its result.
+
+Optional: `retries:` (0-5 extra attempts) and, for libraries and commands, `timeout_seconds:`
+(default: the library's, or 600 for commands; at most 3600). Steps also get `MAXWELL_WORKFLOW`,
+`MAXWELL_RUN_ID` and `MAXWELL_STEP` in their environment.
+
+**Passing data.** Files are the main channel between steps. Texts can also use `{{inputs.<name>}}`,
+`{{steps.<id>.result}}` (an earlier step's result), `{{run.id}}` and `{{workflow.name}}`. A
+reference that doesn't resolve is an error, never an empty string. In `run:` commands values are
+passed as shell variables, not pasted into the command, so a file name or an agent's result with
+quotes, spaces or `$(...)` in it is data and can't change the command. YAML tip: a value with `: `
+in it, or one that starts with `{{`, needs quotes - or write it as a block (`run: |` and the command
+on the next lines).
+
+**Checked before step 1:** agents exist in `agents.json`, libraries exist (and project ones are
+approved), every `{{...}}` refers to something available at that point, permission rules parse,
+and required inputs were given. `maxwell-cli workflow list` shows the same problems.
+
+**When a step fails** (after its retries) the run stops, and:
+
+1. `on_failure.diagnose` (optional) - that agent gets a task with the failed step, its error, the
+   agent's session if it was an agent step, the inputs and the steps before it, and is told to
+   investigate without changing, fixing or re-running anything. It runs with your own permission
+   rules only - not the workflow's `permissions:`, and not `--allow-all`. Its `complete_task` result
+   is the diagnosis.
+2. A report, `<run-id>-failure.md` next to the run file: the step, error, inputs, every step's
+   status, the diagnosis, and the resume command. The console shows the same.
+3. `on_failure.notify` (optional) - a library (`args:`) or a command (`run:`) that sends the alert
+   wherever you want it (Teams, Slack, e-mail, a ticket). It can use `{{failure.step}}`,
+   `{{failure.error}}`, `{{failure.diagnosis}}`, `{{failure.report}}` (the report's path), the
+   inputs and `{{run.id}}`, and gets `MAXWELL_FAILED_STEP` and `MAXWELL_FAILURE_REPORT` in its
+   environment. Whether it worked is recorded in the run (`alert: sent`).
+
+The command exits 1.
+
+**Resuming.** `maxwell-cli workflow resume <run-id>` continues with the workflow file as it is now (you
+may have fixed it): steps that succeeded keep their results and aren't run again; the failed step and
+everything after it run. `--from <step>` starts earlier (that step and all after it run again - e.g.
+when the fix was in the data an earlier step read), and `-i name=value` replaces an input. Ctrl+C
+during a run stops it cleanly (the step goes back to pending) and it resumes the same way.
+
+**Approval.** Workflows in `~/.maxwell/workflows/` are yours and run directly. A project's
+(`./.maxwell/workflows/`) runs only once you've approved that exact version: `workflow run` shows its
+steps, permissions and alert and asks, or approve it ahead with `maxwell-cli workflow trust <name>`;
+if the file changes, you're asked again. Approving a workflow approves its `run:` commands and its
+`permissions:`; libraries are still approved one by one (`maxwell-cli libraries trust`). During a
+run nobody can be asked, so agent steps' `bash`/`write`/`edit` run where your rules or the
+workflow's `permissions:` allow them (or with `--allow-all`); anything else is refused and the agent
+is told why.
+
+**Commands.** `maxwell-cli workflow list` · `trust <name>` · `run <name> [-i name=value]... [--allow-all]`
+· `resume <run-id> [--from <step>] [-i ...] [--allow-all]` · `runs` (newest first) · `show <run-id>`
+(each step's status, result or error, and agent sessions - open one with `maxwell-cli --session <id>`).
 
 ## Tool discovery
 
