@@ -184,7 +184,8 @@ public sealed class WorkflowDefinitionTests
 public sealed partial class WorkflowRunTests : IAsyncDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "maxwell-wf-" + Guid.NewGuid().ToString("N"));
-    private readonly FakeAgentServer _server = FakeAgentServer.Start();
+    // Only the agent test needs a model server; the others don't start one.
+    private FakeAgentServer? _server;
     private string Home => Path.Combine(_root, "home");
     private string Work => Path.Combine(_root, "work");
 
@@ -194,7 +195,7 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
         Directory.CreateDirectory(Work);
         File.WriteAllText(Path.Combine(Home, ".maxwell", "connections.json"), JsonSerializer.Serialize(new[]
         {
-            new { name = "fake", clientType = "OpenAI", options = new { apiKey = "no-key", endpoint = _server.Endpoint } },
+            new { name = "fake", clientType = "OpenAI", options = new { apiKey = "no-key", endpoint = _server?.Endpoint ?? "http://127.0.0.1:9/v1" } },
         }));
         File.WriteAllText(Path.Combine(Home, ".maxwell", "agents.json"), JsonSerializer.Serialize(
             new[] { "Maxwell", "Writer", "Supervisor" }.Select(name => new { name, connection = "fake", model = "fake", libraries = false })));
@@ -367,12 +368,13 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
         var invalid = Define("steps:\n  - id: a\n    agent: Ghost\n    task: hi", name: "bad");
         ex = await Assert.ThrowsAsync<WorkflowNotRunnableException>(() => runner.RunAsync(invalid, Inputs(), new Recorder()));
         Assert.Contains("no agent named 'Ghost'", ex.Problems.Single());
-        Assert.Empty(runner.Runs.List().Where(r => r.Workflow == "bad"));
+        Assert.DoesNotContain(runner.Runs.List(), r => r.Workflow == "bad");
     }
 
     [Fact]
     public async Task AgentSteps_AreTasks_WithTheWorkflowsPermissions_AndAFailureIsDiagnosed()
     {
+        _server = FakeAgentServer.Start();
         var service = CreateService();
         var workflow = Define("""
             permissions: ["write(out/**)"]
@@ -398,7 +400,7 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
         // Step 2 failed with the agent's reason; its task text had step 1's result in it.
         Assert.Equal(WorkflowRunStatus.Failed, run.Status);
         Assert.Equal("the data has no rows", run.Failure!.Error);
-        Assert.Contains(_server.Prompts, p => p.Contains("Report said: Report written to out/report.md"));
+        Assert.Contains(_server!.Prompts, p => p.Contains("Report said: Report written to out/report.md"));
 
         // The diagnosis: a task for Supervisor, without the workflow's permissions.
         Assert.Equal("Cause: no rows. Fix: export the data again.", run.Failure.Diagnosis);
@@ -419,7 +421,11 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _server.DisposeAsync();
+        if (_server is not null)
+        {
+            await _server.DisposeAsync();
+        }
+
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 
@@ -452,13 +458,23 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
             _loop = Task.Run(LoopAsync);
         }
 
+        /// <summary>On a free port; another test can grab the port between the probe and the bind, so try again.</summary>
         public static FakeAgentServer Start()
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            return new FakeAgentServer(port);
+            for (var attempt = 1; ; attempt++)
+            {
+                var probe = new TcpListener(IPAddress.Loopback, 0);
+                probe.Start();
+                var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+                probe.Stop();
+                try
+                {
+                    return new FakeAgentServer(port);
+                }
+                catch (HttpListenerException) when (attempt < 10)
+                {
+                }
+            }
         }
 
         [GeneratedRegex(@"task id: (task-[0-9a-f]+)")]
