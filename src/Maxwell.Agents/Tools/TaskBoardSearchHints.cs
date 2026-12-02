@@ -20,7 +20,7 @@ public static class TaskBoardSearchHints
         {
             ["create_task"] = new()
             {
-                Keywords = ["delegate", "dispatch", "hand off", "assign work", "schedule", "enqueue", "todo", "subtask", "workflow", "new job"],
+                Keywords = ["delegate", "dispatch", "hand off", "assign work", "schedule", "enqueue", "todo", "subtask", "new job"],
                 Phrases = ["create a task", "create a new task", "add a task", "make a task"],
             },
             ["list_tasks"] = new()

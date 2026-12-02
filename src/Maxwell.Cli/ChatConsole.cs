@@ -233,7 +233,7 @@ internal static class ChatConsole
         Console.WriteLine("/context shows how full the model's context is; /compact summarizes older turns to free it.");
         Console.WriteLine(session.Permissions.AllowAll
             ? "Permissions: off (--allow-all) - bash/write/edit run without asking."
-            : "bash/write/edit ask first unless your rules allow them; /permissions shows them.");
+            : "bash/write/edit and launching workflows ask first unless your rules allow them; /permissions shows them.");
         Console.WriteLine();
 
         foreach (var turn in session.Record.Turns)

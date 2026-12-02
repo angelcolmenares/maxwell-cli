@@ -62,6 +62,13 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
     /// <summary>How much of a step's output its result keeps (what {{steps.id.result}} gives).</summary>
     private const int MaxResultChars = 8_000;
 
+    // True inside a run (and everything it awaits: its agent steps' tool calls), so a step can't
+    // launch another workflow. AsyncLocal: it follows the run's async flow, not a thread.
+    private static readonly AsyncLocal<bool> Running = new();
+
+    /// <summary>Whether the current code runs as part of a workflow (e.g. an agent step's tool call).</summary>
+    public static bool IsInsideWorkflow => Running.Value;
+
     public WorkflowRunStore Runs => new(service.Paths.GetWorkflowRunsDir(service.GetProjectId()));
 
     public LibraryTrustStore Trust => new(service.Paths.TrustedWorkflowsFile);
@@ -168,6 +175,11 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
 
     private IReadOnlyDictionary<string, string> Prepare(WorkflowDefinition workflow, IReadOnlyDictionary<string, string> givenInputs)
     {
+        if (IsInsideWorkflow)
+        {
+            throw new WorkflowNotRunnableException(workflow.Name, ["a workflow step can't start another workflow - make it a step of this one instead"]);
+        }
+
         var (inputs, problems) = Check(workflow, givenInputs);
         var trust = TrustStatus(workflow);
         if (trust != LibraryTrustStore.Status.Trusted)
@@ -180,7 +192,31 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
         return problems.Count > 0 ? throw new WorkflowNotRunnableException(workflow.Name, problems) : inputs;
     }
 
+    /// <summary>
+    /// Runs the run's remaining steps. Workflows are unattended wherever they're started from - the
+    /// CLI, or run_workflow in a chat: nothing asks in the middle of a run, so the permission prompt and
+    /// the library approver are off meanwhile (agent steps get "no one here to ask", as in `work`).
+    /// </summary>
     private async Task<WorkflowRun> ExecuteAsync(WorkflowDefinition workflow, WorkflowRun run, IWorkflowObserver observer, CancellationToken cancellationToken)
+    {
+        var prompt = service.PermissionPrompt;
+        var approver = service.LibraryApprover;
+        service.PermissionPrompt = null;
+        service.LibraryApprover = null;
+        Running.Value = true;
+        try
+        {
+            return await ExecuteStepsAsync(workflow, run, observer, cancellationToken);
+        }
+        finally
+        {
+            Running.Value = false;
+            service.PermissionPrompt = prompt;
+            service.LibraryApprover = approver;
+        }
+    }
+
+    private async Task<WorkflowRun> ExecuteStepsAsync(WorkflowDefinition workflow, WorkflowRun run, IWorkflowObserver observer, CancellationToken cancellationToken)
     {
         var store = Runs;
         store.Save(run);

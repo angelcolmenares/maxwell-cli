@@ -175,6 +175,14 @@ public static class AgentToolset
         ];
     }
 
+    /// <summary>list_workflows, run_workflow, resume_workflow (discoverable; the [Description]s are what search_tools finds).</summary>
+    internal static IReadOnlyList<AITool> CreateWorkflowTools(Workflows.WorkflowAgentTools tools) =>
+    [
+        AIFunctionFactory.Create(tools.ListWorkflows, name: "list_workflows"),
+        AIFunctionFactory.Create(tools.RunWorkflow, name: "run_workflow"),
+        AIFunctionFactory.Create(tools.ResumeWorkflow, name: "resume_workflow"),
+    ];
+
     /// <summary>
     /// search_tools + call_tool over <paramref name="catalog"/>: the two always-loaded
     /// entry points to every tool that is *not* loaded by default. See <see cref="ToolCatalogTool"/>.
