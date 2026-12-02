@@ -10,6 +10,18 @@ public enum MaxwellCommand
     Work,
     Tasks,
     Libraries,
+    Workflow,
+}
+
+/// <summary>What <c>maxwell-cli workflow ...</c> does.</summary>
+public enum WorkflowAction
+{
+    List,
+    Trust,
+    Run,
+    Resume,
+    Runs,
+    Show,
 }
 
 /// <summary>What the command line asked for, whatever front end parsed it.</summary>
@@ -31,8 +43,25 @@ public sealed record MaxwellOptions
     /// <summary>Libraries: <c>libraries trust &lt;name&gt;</c> approves this library; null lists them.</summary>
     public string? TrustLibrary { get; init; }
 
-    /// <summary>Chat and work: bash/write/edit run without asking (deny rules still apply).</summary>
+    /// <summary>Chat, work and workflow run/resume: bash/write/edit run without asking (deny rules still apply).</summary>
     public bool AllowAll { get; init; }
+
+    public WorkflowAction WorkflowAction { get; init; }
+
+    /// <summary>Workflow run/trust: the workflow's name.</summary>
+    public string? WorkflowName { get; init; }
+
+    /// <summary>Workflow resume/show: the run id.</summary>
+    public string? RunId { get; init; }
+
+    /// <summary>Workflow resume: start again at this step.</summary>
+    public string? FromStep { get; init; }
+
+    /// <summary>Workflow run/resume: <c>-i name=value</c> inputs.</summary>
+    public IReadOnlyDictionary<string, string> Inputs { get; init; } = NoInputs;
+
+    // Shared, so two options without inputs are equal (records compare members by reference).
+    private static readonly IReadOnlyDictionary<string, string> NoInputs = new Dictionary<string, string>();
 }
 
 /// <summary>
@@ -43,6 +72,7 @@ public sealed record MaxwellOptions
 ///   {tool} work [--agent &lt;name&gt;] [--max-tasks &lt;n&gt;] [--allow-all]
 ///   {tool} tasks
 ///   {tool} libraries [trust &lt;name&gt;]
+///   {tool} workflow list | trust &lt;name&gt; | run &lt;name&gt; [-i k=v]... | resume &lt;run-id&gt; [--from &lt;step&gt;] | runs | show &lt;run-id&gt;
 /// </code>
 ///
 /// Each option exists only on the commands it means something for, so "--session with work"
@@ -135,7 +165,71 @@ public static class MaxwellCommandLine
         root.Subcommands.Add(work);
         root.Subcommands.Add(tasks);
         root.Subcommands.Add(libraries);
+        root.Subcommands.Add(CreateWorkflowCommand(run));
         return root;
+    }
+
+    // ---- workflow list | trust | run | resume | runs | show ----
+    private static Command CreateWorkflowCommand(Func<MaxwellOptions, CancellationToken, Task<int>> run)
+    {
+        var workflow = new Command(
+            "workflow",
+            "Workflows: steps (agents, libraries, commands) that Maxwell runs in order, stopping at the first failure. " +
+            "Defined in ~/.maxwell/workflows/<name>.yaml or ./.maxwell/workflows/<name>.yaml.");
+
+        Task<int> Run(WorkflowAction action, CancellationToken cancellationToken, MaxwellOptions? options = null) =>
+            run((options ?? new MaxwellOptions()) with { Command = MaxwellCommand.Workflow, WorkflowAction = action }, cancellationToken);
+
+        var list = new Command("list", "List the workflows, whether project ones are approved, and any file that can't be loaded.");
+        list.SetAction((_, cancellationToken) => Run(WorkflowAction.List, cancellationToken));
+
+        var trustName = WorkflowNameArgument();
+        var trust = new Command("trust", "Approve a project workflow (this version of the file) so it can run.") { trustName };
+        trust.SetAction((result, cancellationToken) => Run(WorkflowAction.Trust, cancellationToken, new MaxwellOptions { WorkflowName = result.GetValue(trustName) }));
+
+        var runName = WorkflowNameArgument();
+        var runInputs = InputsOption();
+        var runAllowAll = AllowAllOption("Let the agent steps' bash/write/edit run without allow rules (deny rules still apply).");
+        var start = new Command("run", "Run a workflow now. Exits 1 if a step fails (after the diagnosis and the alert, when configured).")
+        {
+            runName, runInputs, runAllowAll,
+        };
+        start.SetAction((result, cancellationToken) => Run(WorkflowAction.Run, cancellationToken, new MaxwellOptions
+        {
+            WorkflowName = result.GetValue(runName),
+            Inputs = ParseInputs(result.GetValue(runInputs)),
+            AllowAll = result.GetValue(runAllowAll),
+        }));
+
+        var resumeId = RunIdArgument();
+        var from = new Option<string?>("--from") { Description = "Start again at this step (and run every step after it).", HelpName = "step" };
+        var resumeInputs = InputsOption();
+        var resumeAllowAll = AllowAllOption("Let the agent steps' bash/write/edit run without allow rules (deny rules still apply).");
+        var resume = new Command("resume", "Continue a failed or canceled run from the step that didn't finish; steps already done aren't repeated.")
+        {
+            resumeId, from, resumeInputs, resumeAllowAll,
+        };
+        resume.SetAction((result, cancellationToken) => Run(WorkflowAction.Resume, cancellationToken, new MaxwellOptions
+        {
+            RunId = result.GetValue(resumeId),
+            FromStep = result.GetValue(from),
+            Inputs = ParseInputs(result.GetValue(resumeInputs)),
+            AllowAll = result.GetValue(resumeAllowAll),
+        }));
+
+        var runs = new Command("runs", "List this project's workflow runs, newest first.");
+        runs.SetAction((_, cancellationToken) => Run(WorkflowAction.Runs, cancellationToken));
+
+        var showId = RunIdArgument();
+        var show = new Command("show", "Show a run: each step's status and result, and the failure with its diagnosis.") { showId };
+        show.SetAction((result, cancellationToken) => Run(WorkflowAction.Show, cancellationToken, new MaxwellOptions { RunId = result.GetValue(showId) }));
+
+        foreach (var command in new[] { list, trust, start, resume, runs, show })
+        {
+            workflow.Subcommands.Add(command);
+        }
+
+        return workflow;
     }
 
     /// <summary>
@@ -152,4 +246,41 @@ public static class MaxwellCommandLine
     };
 
     private static Option<bool> AllowAllOption(string description) => new("--allow-all") { Description = description };
+
+    private static Argument<string> WorkflowNameArgument() => new("name") { Description = "The workflow's name (its file name without .yaml)." };
+
+    private static Argument<string> RunIdArgument() => new("run-id") { Description = "The run's id, e.g. wf-20261202-143000-a1b2 (see `workflow runs`)." };
+
+    private static Option<string[]> InputsOption()
+    {
+        var option = new Option<string[]>("--input", "-i")
+        {
+            Description = "A workflow input as name=value; repeat for several.",
+            HelpName = "name=value",
+            AllowMultipleArgumentsPerToken = false,
+        };
+        option.Validators.Add(result =>
+        {
+            foreach (var token in result.Tokens)
+            {
+                if (token.Value.IndexOf('=') <= 0)
+                {
+                    result.AddError($"--input expects name=value, got '{token.Value}'.");
+                }
+            }
+        });
+        return option;
+    }
+
+    private static IReadOnlyDictionary<string, string> ParseInputs(string[]? values)
+    {
+        var inputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var value in values ?? [])
+        {
+            var equals = value.IndexOf('=');
+            inputs[value[..equals].Trim()] = value[(equals + 1)..];
+        }
+
+        return inputs;
+    }
 }

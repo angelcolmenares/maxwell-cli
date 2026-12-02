@@ -59,7 +59,38 @@ public sealed class MaxwellCommandLineTests
         Assert.Equal("deploy.sh", trust.TrustLibrary);
     }
 
+    [Fact]
+    public async Task Workflow_run_takes_inputs_and_allow_all()
+    {
+        var options = await Run("workflow", "run", "report", "-i", "file=C:\\data\\q3.xlsx", "--input", "note=a=b", "--allow-all");
+
+        Assert.Equal(MaxwellCommand.Workflow, options.Command);
+        Assert.Equal(WorkflowAction.Run, options.WorkflowAction);
+        Assert.Equal("report", options.WorkflowName);
+        Assert.Equal("C:\\data\\q3.xlsx", options.Inputs["file"]);
+        Assert.Equal("a=b", options.Inputs["note"]); // only the first = splits
+        Assert.True(options.AllowAll);
+    }
+
+    [Fact]
+    public async Task Workflow_resume_show_and_the_rest()
+    {
+        var resume = await Run("workflow", "resume", "wf-1", "--from", "charts");
+        Assert.Equal((WorkflowAction.Resume, "wf-1", "charts"), (resume.WorkflowAction, resume.RunId, resume.FromStep));
+
+        Assert.Equal(WorkflowAction.Show, (await Run("workflow", "show", "wf-1")).WorkflowAction);
+        Assert.Equal(WorkflowAction.Runs, (await Run("workflow", "runs")).WorkflowAction);
+        Assert.Equal(WorkflowAction.List, (await Run("workflow", "list")).WorkflowAction);
+        Assert.Equal("report", (await Run("workflow", "trust", "report")).WorkflowName);
+    }
+
     [Theory]
+    [InlineData("workflow", "run")]                         // missing the name
+    [InlineData("workflow", "run", "x", "-i", "novalue")]   // not name=value
+    [InlineData("workflow", "run", "x", "-i", "=v")]
+    [InlineData("workflow", "list", "--allow-all")]
+    [InlineData("workflow", "show")]
+    [InlineData("workflow", "run", "x", "--from", "a")]     // --from is for resume
     [InlineData("work", "--session", "1")]          // --session is chat only
     [InlineData("tasks", "--allow-all")]            // nothing to allow in a listing
     [InlineData("tasks", "--agent", "X")]
