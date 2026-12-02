@@ -80,4 +80,22 @@ public sealed class AgentConfig
 
     /// <summary>How many recent user turns compaction keeps word for word (1-20). Defaults to 4.</summary>
     public int? CompactKeepTurns { get; set; }
+
+    /// <summary>
+    /// The longest reply, in tokens. Anthropic only (the API requires a limit): defaults to the model's
+    /// own maximum, capped at 32,000.
+    /// </summary>
+    public int? MaxOutputTokens { get; set; }
+
+    /// <summary>
+    /// Anthropic prompt caching: "5m" (the default), "1h", or "off". Each call of an agent resends the
+    /// whole conversation; with the cache, the part already sent is read at about a tenth of the price.
+    /// </summary>
+    public string? PromptCache { get; set; }
+
+    /// <summary>Anthropic: "adaptive" (the default - the model decides how much to think) or "off".</summary>
+    public string? Thinking { get; set; }
+
+    /// <summary>Anthropic: how much effort the model puts in - "low", "medium", "high", "xhigh" or "max". Default: the model's.</summary>
+    public string? Effort { get; set; }
 }

@@ -160,6 +160,7 @@ public sealed class MaxwellSessionService
         // override "OpenAI" (or add "Anthropic", "AzureOpenAI", ...) via
         // last-registration-wins in AgentProviderRegistry.
         _providers.Register("OpenAI", new OpenAIAgentProvider());
+        _providers.Register("Anthropic", new AnthropicAgentProvider());
 
         _bootstrapper.EnsureHomeStructure(); // plugins live under the Home dir; make sure it exists before scanning it
         foreach (var (toolName, hints) in TaskBoardSearchHints.All)
@@ -305,15 +306,14 @@ public sealed class MaxwellSessionService
             instructions = $"{instructions}\n\n{BuildToolDiscoverySection(wrappedCatalog)}";
         }
 
-        // The window: agents.json's contextWindow, else whatever the llama.cpp server says (unknown for other servers).
+        // The window: agents.json's contextWindow, else what the server says (llama.cpp's /props,
+        // Anthropic's models API; unknown for other servers).
+        var provider = _providers.Resolve(connectionConfig.ClientType);
         var contextWindow = agentConfig.ContextWindow is > 0
             ? agentConfig.ContextWindow
-            : string.IsNullOrWhiteSpace(connectionConfig.Options.Endpoint)
-                ? null
-                : await ContextWindowProbe.ProbeAsync(connectionConfig.Options.Endpoint, connectionConfig.Options.ApiKey);
+            : (await provider.GetModelLimitsAsync(connectionConfig, agentConfig))?.ContextWindow;
         var contextGuard = new ContextGuard(contextWindow);
 
-        var provider = _providers.Resolve(connectionConfig.ClientType);
         var agent = provider.CreateAgent(
             connectionConfig, agentConfig, instructions, tools,
             decorateChatClient: inner => new ContextGuardChatClient(inner, contextGuard));

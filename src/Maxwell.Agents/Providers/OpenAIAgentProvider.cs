@@ -28,6 +28,14 @@ public sealed class OpenAIAgentProvider : IAgentProvider
     public AIAgent CreateAgent(ConnectionConfig connection, AgentConfig agentConfig, string instructions, IList<AITool>? tools = null) =>
         CreateAgent(connection, agentConfig, instructions, tools, decorateChatClient: null);
 
+    /// <summary>llama.cpp's context size (<c>GET /props</c>); other OpenAI-compatible servers don't say.</summary>
+    public async Task<ModelLimits?> GetModelLimitsAsync(ConnectionConfig connection, AgentConfig agentConfig, CancellationToken cancellationToken = default) =>
+        string.IsNullOrWhiteSpace(connection.Options.Endpoint)
+            ? null
+            : await Context.ContextWindowProbe.ProbeAsync(connection.Options.Endpoint, connection.Options.ApiKey, cancellationToken) is { } size
+                ? new ModelLimits(size, null)
+                : null;
+
     /// <inheritdoc />
     public AIAgent CreateAgent(
         ConnectionConfig connection,

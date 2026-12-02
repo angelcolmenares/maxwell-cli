@@ -25,6 +25,7 @@ maxwell/
 
 - [Build and run](#build-and-run)
 - [On-disk layout](#on-disk-layout)
+- [Claude (Anthropic)](#claude-anthropic)
 - [Skills](#skills): [SkillSmith](#skillsmith), [AgentSmith](#agentsmith), [Built-in skills](#built-in-skills)
 - **[Browsing and searching the web](#browsing-and-searching-the-web)**: [Quick start](#quick-start), [`web-browser`](#the-web-browser-skill), [`web-search`](#the-web-search-skill), [Setting up SearXNG](#setting-up-searxng)
 - [Permissions](#permissions) (asking before bash, write and edit)
@@ -126,6 +127,36 @@ below) and `LibrarySmith` (see [Libraries](#librarysmith)) — edit
 `connections.json`/`agents.json` to point at your actual llama.cpp server and
 model name. A built-in agent added in a later version is added to an existing
 `agents.json` once, with the same connection and model as `Maxwell`.
+
+## Claude (Anthropic)
+
+Besides llama.cpp and other OpenAI-compatible servers (`"clientType": "OpenAI"`), Maxwell talks to
+Claude through Anthropic's API (`"clientType": "Anthropic"`, with Anthropic's official C# SDK):
+
+```json
+// connections.json
+{ "name": "claude", "clientType": "Anthropic", "options": { "apiKey": "sk-ant-..." } }
+
+// agents.json
+{ "name": "Claude", "connection": "claude", "model": "claude-sonnet-5-5" }
+```
+
+With an empty `apiKey`, the key comes from the `ANTHROPIC_API_KEY` environment variable. `endpoint`
+is optional (a proxy, or another host of the API). Then `maxwell-cli --agent Claude`.
+
+The model's context window and longest reply come from Anthropic's models API, so the
+`[context]` line, `/context` and compaction work without setting `contextWindow`; cached tokens
+count as context in use, as they should. Per agent, in `agents.json`:
+
+| Setting | Default | |
+|---|---|---|
+| `maxOutputTokens` | the model's maximum, capped at 32,000 | The longest reply. The API requires a limit (the SDK's own default, 1024, would cut most replies). |
+| `promptCache` | `"5m"` | `"1h"` or `"off"`. An agent resends the whole conversation on every call; cached, the repeated part is read at about a tenth of the price (writing it costs a bit more, once). |
+| `thinking` | `"adaptive"` | The model decides how much to think; shown as `(thinking)`. `"off"` turns it off. |
+| `effort` | the model's | `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. |
+
+Everything else - tools, permissions, attachments (images included), libraries, tasks, `work` -
+works as with any other agent.
 
 ## Skills
 
@@ -994,9 +1025,9 @@ Drop a folder under `{HomeDirectory}/.maxwell/plugins/` containing a
 
 ```json
 {
-  "id": "maxwell-anthropic",
+  "id": "maxwell-gemini",
   "version": "0.1.0",
-  "entryAssembly": "Maxwell.Plugin.Anthropic.dll"
+  "entryAssembly": "Maxwell.Plugin.Gemini.dll"
 }
 ```
 
@@ -1005,12 +1036,12 @@ implementing `Maxwell.Agents.Plugins.IMaxwellPlugin`, with a public
 parameterless constructor:
 
 ```csharp
-public sealed class AnthropicPlugin : IMaxwellPlugin
+public sealed class GeminiPlugin : IMaxwellPlugin
 {
-    public string Id => "maxwell-anthropic";
+    public string Id => "maxwell-gemini";
 
     public void ConfigureProviders(IPluginProviderRegistry providers) =>
-        providers.Register("Anthropic", new AnthropicAgentProvider());
+        providers.Register("Gemini", new GeminiAgentProvider());
 
     public void ConfigureTools(IPluginToolRegistry tools) { } // no extra tools
 }
@@ -1020,7 +1051,7 @@ Each plugin loads into its own collectible `AssemblyLoadContext`, so its
 private dependencies can't clash with Maxwell's or with another plugin's.
 Registered providers become usable by setting `clientType` in
 `connections.json` to whatever string the provider was registered under (e.g.
-`"Anthropic"`); registered tools are available to every agent through
+`"Gemini"`); registered tools are available to every agent through
 [tool discovery](#tool-discovery) (`search_tools`/`call_tool`), alongside the
 built-in read/bash/edit/write tools and each agent's own skills. A plugin
 that fails to load (bad manifest, missing assembly, exception in its

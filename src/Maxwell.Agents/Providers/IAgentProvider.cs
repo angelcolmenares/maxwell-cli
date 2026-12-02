@@ -31,4 +31,17 @@ public interface IAgentProvider
         IList<AITool>? tools,
         Func<IChatClient, IChatClient>? decorateChatClient) =>
         CreateAgent(connection, agentConfig, instructions, tools);
+
+    /// <summary>
+    /// What the server says about the model: its context window and largest reply, when it can tell
+    /// (llama.cpp's <c>/props</c>, Anthropic's models API). Called before <see cref="CreateAgent(ConnectionConfig, AgentConfig, string, IList{AITool}?, Func{IChatClient, IChatClient}?)"/>.
+    /// Null when unknown; then agents.json's <c>contextWindow</c> is the way to tell Maxwell.
+    /// </summary>
+    Task<ModelLimits?> GetModelLimitsAsync(ConnectionConfig connection, AgentConfig agentConfig, CancellationToken cancellationToken = default) =>
+        Task.FromResult<ModelLimits?>(null);
 }
+
+/// <summary>A model's limits in tokens; either may be unknown.</summary>
+/// <param name="ContextWindow">The most the model can read: instructions, tools, conversation.</param>
+/// <param name="MaxOutputTokens">The longest reply it can write.</param>
+public sealed record ModelLimits(int? ContextWindow, int? MaxOutputTokens);
