@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <!-- Core Microsoft Agent Framework -->
+    <PackageReference Include="AgentFrameworkToolkit.Anthropic" Version="1.28.0" />
     <PackageReference Include="Microsoft.Agents.AI" Version="1.28.0" />
 
     <!-- Provider wrapper. We use the OpenAI-flavoured toolkit package because

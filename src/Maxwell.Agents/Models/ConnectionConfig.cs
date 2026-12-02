@@ -9,9 +9,10 @@ public sealed class ConnectionConfig
     public string Name { get; set; } = string.Empty;
 
     /// <summary>
-    /// Only "OpenAI" is implemented today. llama.cpp's server speaks the OpenAI
-    /// chat-completions wire format, so it is reached through this client type by
-    /// pointing <see cref="ConnectionOptions.Endpoint"/> at the local server.
+    /// "OpenAI" - also llama.cpp's server, which speaks the OpenAI chat-completions wire format:
+    /// point <see cref="ConnectionOptions.Endpoint"/> at it - or "Anthropic" (Claude; the endpoint is
+    /// optional, and an empty <see cref="ConnectionOptions.ApiKey"/> means ANTHROPIC_API_KEY). Plugins
+    /// can register more.
     /// </summary>
     public string ClientType { get; set; } = "OpenAI";
 
