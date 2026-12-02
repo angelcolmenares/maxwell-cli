@@ -165,6 +165,48 @@ public sealed class WorkflowDefinitionTests
     }
 
     [Fact]
+    public void TheValidator_FlagsAQuotedReferenceInARun()
+    {
+        // The value arrives already quoted, so quoting it in the command splits a value with spaces
+        // into separate arguments: " {{x}}" renders as ""${X}"".
+        var root = Path.Combine(Path.GetTempPath(), "maxwell-wfq-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var workflow = Parse("""
+            inputs:
+              out: { default: out/report.md }
+            steps:
+              - id: quoted
+                run: 'test -s "{{inputs.out}}"'
+              - id: single
+                run: "printf %s '{{inputs.out}}'"
+              - id: contains
+                run: 'echo "report: {{inputs.out}}"'
+              - id: plain
+                run: test -s {{inputs.out}}
+            on_failure:
+              notify: { run: 'echo "ALERT at {{failure.step}}: {{failure.error}}"' }
+            """);
+
+        try
+        {
+            var problems = WorkflowValidator.Validate(workflow, [], LibraryCatalog.Load(root, root),
+                new LibraryTrustStore(Path.Combine(root, "trusted.json")));
+
+            Assert.Contains(problems, p => p.StartsWith("step 'quoted':", StringComparison.Ordinal) && p.Contains("{{inputs.out}}"));
+            Assert.Contains(problems, p => p.StartsWith("step 'single':", StringComparison.Ordinal) && p.Contains("{{inputs.out}}"));
+            // Quotes that contain the reference concatenate into one word: fine, and not reported.
+            Assert.DoesNotContain(problems, p => p.StartsWith("step 'contains':", StringComparison.Ordinal));
+            Assert.DoesNotContain(problems, p => p.StartsWith("step 'plain':", StringComparison.Ordinal));
+            Assert.DoesNotContain(problems, p => p.StartsWith("on_failure.notify:", StringComparison.Ordinal));
+            Assert.Equal(2, problems.Count);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Inputs_UseDefaults_AndMustBeDeclared()
     {
         var workflow = Parse("inputs:\n  file: { description: The workbook }\n  out: { default: o.md }\nsteps:\n  - id: a\n    run: ls");
@@ -257,7 +299,7 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
                 run: touch never.txt
             on_failure:
               notify:
-                run: echo "{{failure.step}}|{{failure.error}}|{{failure.report}}|$MAXWELL_RUN_ID" > alert.txt
+                run: 'echo "$MAXWELL_FAILED_STEP|$MAXWELL_FAILURE_REPORT|$MAXWELL_RUN_ID" > alert.txt'
             """);
 
         var recorder = new Recorder();

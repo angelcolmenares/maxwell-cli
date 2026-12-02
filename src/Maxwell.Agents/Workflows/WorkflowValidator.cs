@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Maxwell.Agents.Libraries;
 using Maxwell.Agents.Permissions;
 
@@ -14,9 +15,13 @@ namespace Maxwell.Agents.Workflows;
 ///   <c>failure.diagnosis</c>, <c>failure.report</c>.</item>
 /// </list>
 /// </summary>
-public static class WorkflowValidator
+public static partial class WorkflowValidator
 {
     public static readonly string[] FailureReferences = ["failure.step", "failure.error", "failure.diagnosis", "failure.report"];
+
+    // A quote right before a reference: " {{x}}", '{{x}}'.
+    [GeneratedRegex(@"[""']\s*\{\{\s*([A-Za-z0-9_.\-]+)\s*\}\}")]
+    private static partial Regex QuotedReferencePattern();
 
     public static IReadOnlyList<string> Validate(
         WorkflowDefinition workflow,
@@ -53,6 +58,10 @@ public static class WorkflowValidator
                 _ => [step.Run ?? string.Empty],
             };
             CheckReferences(texts, label, available, workflow, errors);
+            if (step.Kind == WorkflowStepKind.Run)
+            {
+                CheckRunQuoting(step.Run ?? string.Empty, label, errors);
+            }
 
             available.Add($"steps.{step.Id}.result");
         }
@@ -81,7 +90,15 @@ public static class WorkflowValidator
 
                 var notifyAvailable = new HashSet<string>(available.Where(r => !r.StartsWith("steps.", StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase);
                 notifyAvailable.UnionWith(FailureReferences);
-                CheckReferences(notify.Library is not null ? notify.Args : [notify.Run ?? string.Empty], "on_failure.notify", notifyAvailable, workflow, errors);
+                if (notify.Library is not null)
+                {
+                    CheckReferences(notify.Args, "on_failure.notify", notifyAvailable, workflow, errors);
+                }
+                else
+                {
+                    CheckReferences([notify.Run ?? string.Empty], "on_failure.notify", notifyAvailable, workflow, errors);
+                    CheckRunQuoting(notify.Run ?? string.Empty, "on_failure.notify", errors);
+                }
             }
         }
 
@@ -163,6 +180,24 @@ public static class WorkflowValidator
                 _ => "unknown name",
             };
             errors.Add($"{label}: {{{{{reference}}}}} - {hint}");
+        }
+    }
+
+    /// <summary>
+    /// In a <c>run:</c> command a reference becomes <c>"${{MAXWELL_VALUE_n}}"</c> - the value arrives
+    /// already quoted, so quoting it in the command is a bug: <c>"{{x}}"</c> renders as
+    /// <c>""${{X}}""</c>, which bash splits into one word per space in the value (a path like
+    /// <c>C:/my docs/report.pdf</c> becomes two arguments). Quoting that <em>contains</em> the
+    /// reference (<c>"text: {{x}}"</c>) is fine - the quotes concatenate into one word - so only a
+    /// quote right before <c>{{</c> is reported.
+    /// </summary>
+    private static void CheckRunQuoting(string command, string label, List<string> errors)
+    {
+        foreach (Match match in QuotedReferencePattern().Matches(command))
+        {
+            errors.Add($"{label}: {{{{{match.Groups[1].Value}}}}} is quoted in the command - in a run: step the value is " +
+                       $"already passed as a quoted shell variable, so write {{{{{match.Groups[1].Value}}}}} without the quotes " +
+                       "(quotes around it split a value with spaces into separate arguments)");
         }
     }
 }
