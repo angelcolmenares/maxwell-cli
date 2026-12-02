@@ -110,7 +110,8 @@ public sealed class WorkflowDefinitionTests
         var (command, environment) = WorkflowTemplate.RenderForShell(
             "echo {{inputs.x}} \"q: {{inputs.x}}\" {{inputs.y}}", r => r == "inputs.x" ? "$(rm -rf /)" : "b");
 
-        Assert.Equal("echo \"${MAXWELL_VALUE_1}\" \"q: \"${MAXWELL_VALUE_1}\"\" \"${MAXWELL_VALUE_2}\"", command);
+        // Unquoted: quoted for you. Inside the author's double quotes: bare, so it doesn't close them.
+        Assert.Equal("echo \"${MAXWELL_VALUE_1}\" \"q: ${MAXWELL_VALUE_1}\" \"${MAXWELL_VALUE_2}\"", command);
         Assert.Equal("$(rm -rf /)", environment["MAXWELL_VALUE_1"]);
         Assert.Equal("b", environment["MAXWELL_VALUE_2"]);
     }
@@ -164,11 +165,36 @@ public sealed class WorkflowDefinitionTests
         }
     }
 
-    [Fact]
-    public void TheValidator_FlagsAQuotedReferenceInARun()
+    // Spaces, a glob, quotes, and command substitution: all of it must arrive as one plain word.
+    private const string NastyValue = "C:/my docs/*.pdf \"q\" it's $(touch maxwell-pwned) `touch maxwell-pwned`";
+
+    [Theory]
+    [InlineData("printf '[%s]\\n' {{x}}", "[V]")]
+    [InlineData("printf '[%s]\\n' \"{{x}}\"", "[V]")]
+    [InlineData("printf '[%s]\\n' \"report: {{x}}\"", "[report: V]")]
+    [InlineData("printf '[%s]\\n' \"{{x}} | {{x}}\"", "[V | V]")]
+    [InlineData("printf '[%s]\\n' --out=\"{{x}}\"", "[--out=V]")]
+    [InlineData("printf '[%s]\\n' --out={{x}}", "[--out=V]")]
+    [InlineData("printf '[%s]\\n' '{{x}}'", "[V]")]
+    [InlineData("printf '[%s]\\n' 'pre {{x}} post'", "[pre V post]")]
+    [InlineData("printf '[%s]\\n' $'tab\\t{{x}}'", "[tab\tV]")]
+    [InlineData("printf '[%s]\\n' \"\\\"{{x}}\\\"\"", "[\"V\"]")]
+    [InlineData("printf '[%s]\\n' \"$(printf '%s' \"{{x}}\")\"", "[V]")]
+    [InlineData("printf '[%s]\\n' \"$(printf '%s' {{x}})\"", "[V]")]
+    [InlineData("# don't be fooled by this quote\nprintf '[%s]\\n' \"{{x}}\"", "[V]")]
+    [InlineData("cat <<EOF\nline: {{x}}\nEOF", "line: V")]
+    [InlineData("cat <<-EOF\n\tline: \"{{x}}\"\n\tEOF\nprintf '[%s]\\n' '{{x}}'", "line: \"V\"\n[V]")]
+    public void InARun_AReferenceIsOneWord_QuotedOrNot(string template, string expected)
     {
-        // The value arrives already quoted, so quoting it in the command splits a value with spaces
-        // into separate arguments: " {{x}}" renders as ""${X}"".
+        var (command, environment) = WorkflowTemplate.RenderForShell(template, _ => NastyValue);
+        var output = RunBash(command, environment);
+
+        Assert.Equal(expected.Replace("V", NastyValue), output);
+    }
+
+    [Fact]
+    public void InAQuotedHeredoc_AReferenceCantWork_AndTheValidatorSaysSo()
+    {
         var root = Path.Combine(Path.GetTempPath(), "maxwell-wfq-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var workflow = Parse("""
@@ -176,15 +202,25 @@ public sealed class WorkflowDefinitionTests
               out: { default: out/report.md }
             steps:
               - id: quoted
-                run: 'test -s "{{inputs.out}}"'
+                run: test -s "{{inputs.out}}"
               - id: single
-                run: "printf %s '{{inputs.out}}'"
-              - id: contains
-                run: 'echo "report: {{inputs.out}}"'
-              - id: plain
-                run: test -s {{inputs.out}}
+                run: printf %s '{{inputs.out}}'
+              - id: heredoc
+                run: |
+                  cat <<EOF
+                  {{inputs.out}}
+                  EOF
+              - id: frozen
+                run: |
+                  cat <<'EOF'
+                  {{inputs.out}}
+                  EOF
             on_failure:
-              notify: { run: 'echo "ALERT at {{failure.step}}: {{failure.error}}"' }
+              notify:
+                run: |
+                  cat > alert.txt <<"END"
+                  {{failure.step}}
+                  END
             """);
 
         try
@@ -192,17 +228,51 @@ public sealed class WorkflowDefinitionTests
             var problems = WorkflowValidator.Validate(workflow, [], LibraryCatalog.Load(root, root),
                 new LibraryTrustStore(Path.Combine(root, "trusted.json")));
 
-            Assert.Contains(problems, p => p.StartsWith("step 'quoted':", StringComparison.Ordinal) && p.Contains("{{inputs.out}}"));
-            Assert.Contains(problems, p => p.StartsWith("step 'single':", StringComparison.Ordinal) && p.Contains("{{inputs.out}}"));
-            // Quotes that contain the reference concatenate into one word: fine, and not reported.
-            Assert.DoesNotContain(problems, p => p.StartsWith("step 'contains':", StringComparison.Ordinal));
-            Assert.DoesNotContain(problems, p => p.StartsWith("step 'plain':", StringComparison.Ordinal));
-            Assert.DoesNotContain(problems, p => p.StartsWith("on_failure.notify:", StringComparison.Ordinal));
-            Assert.Equal(2, problems.Count);
+            Assert.Equal(
+            [
+                "step 'frozen': {{inputs.out}} is in a heredoc with a quoted delimiter (<<'EOF'), where bash expands nothing - use an unquoted delimiter (<<EOF) there",
+                "on_failure.notify: {{failure.step}} is in a heredoc with a quoted delimiter (<<'EOF'), where bash expands nothing - use an unquoted delimiter (<<EOF) there",
+            ], problems);
+            Assert.Throws<WorkflowTemplateException>(() => WorkflowTemplate.RenderForShell(workflow.Steps[3].Run!, _ => "x"));
         }
         finally
         {
             Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static string RunBash(string command, IReadOnlyDictionary<string, string> environment)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "maxwell-sh-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "a.pdf"), ""); // something for a stray glob to match
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(Tools.ShellLocator.Bash)
+            {
+                WorkingDirectory = directory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add(command);
+            foreach (var (name, value) in environment)
+            {
+                start.Environment[name] = value;
+            }
+
+            using var process = System.Diagnostics.Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEnd();
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+
+            Assert.True(process.ExitCode == 0, $"bash failed ({process.ExitCode}): {error}\n{command}");
+            Assert.False(File.Exists(Path.Combine(directory, "maxwell-pwned")), "a value ran as a command");
+            return output.ReplaceLineEndings("\n").TrimEnd('\n');
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
         }
     }
 

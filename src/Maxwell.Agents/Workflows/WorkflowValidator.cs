@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Maxwell.Agents.Libraries;
 using Maxwell.Agents.Permissions;
 
@@ -15,13 +14,9 @@ namespace Maxwell.Agents.Workflows;
 ///   <c>failure.diagnosis</c>, <c>failure.report</c>.</item>
 /// </list>
 /// </summary>
-public static partial class WorkflowValidator
+public static class WorkflowValidator
 {
     public static readonly string[] FailureReferences = ["failure.step", "failure.error", "failure.diagnosis", "failure.report"];
-
-    // A quote right before a reference: " {{x}}", '{{x}}'.
-    [GeneratedRegex(@"[""']\s*\{\{\s*([A-Za-z0-9_.\-]+)\s*\}\}")]
-    private static partial Regex QuotedReferencePattern();
 
     public static IReadOnlyList<string> Validate(
         WorkflowDefinition workflow,
@@ -60,7 +55,7 @@ public static partial class WorkflowValidator
             CheckReferences(texts, label, available, workflow, errors);
             if (step.Kind == WorkflowStepKind.Run)
             {
-                CheckRunQuoting(step.Run ?? string.Empty, label, errors);
+                CheckShellReferences(step.Run ?? string.Empty, label, errors);
             }
 
             available.Add($"steps.{step.Id}.result");
@@ -97,7 +92,7 @@ public static partial class WorkflowValidator
                 else
                 {
                     CheckReferences([notify.Run ?? string.Empty], "on_failure.notify", notifyAvailable, workflow, errors);
-                    CheckRunQuoting(notify.Run ?? string.Empty, "on_failure.notify", errors);
+                    CheckShellReferences(notify.Run ?? string.Empty, "on_failure.notify", errors);
                 }
             }
         }
@@ -184,20 +179,15 @@ public static partial class WorkflowValidator
     }
 
     /// <summary>
-    /// In a <c>run:</c> command a reference becomes <c>"${{MAXWELL_VALUE_n}}"</c> - the value arrives
-    /// already quoted, so quoting it in the command is a bug: <c>"{{x}}"</c> renders as
-    /// <c>""${{X}}""</c>, which bash splits into one word per space in the value (a path like
-    /// <c>C:/my docs/report.pdf</c> becomes two arguments). Quoting that <em>contains</em> the
-    /// reference (<c>"text: {{x}}"</c>) is fine - the quotes concatenate into one word - so only a
-    /// quote right before <c>{{</c> is reported.
+    /// A reference in a <c>run:</c> command is written to fit where it sits (quoted or not - see
+    /// <see cref="WorkflowTemplate.RenderForShell"/>); the one place it can't work is a heredoc with a
+    /// quoted delimiter, where bash expands nothing.
     /// </summary>
-    private static void CheckRunQuoting(string command, string label, List<string> errors)
+    private static void CheckShellReferences(string command, string label, List<string> errors)
     {
-        foreach (Match match in QuotedReferencePattern().Matches(command))
+        foreach (var reference in WorkflowTemplate.UnexpandableReferences(command).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            errors.Add($"{label}: {{{{{match.Groups[1].Value}}}}} is quoted in the command - in a run: step the value is " +
-                       $"already passed as a quoted shell variable, so write {{{{{match.Groups[1].Value}}}}} without the quotes " +
-                       "(quotes around it split a value with spaces into separate arguments)");
+            errors.Add($"{label}: {WorkflowTemplate.QuotedHeredocProblem(reference)}");
         }
     }
 }
