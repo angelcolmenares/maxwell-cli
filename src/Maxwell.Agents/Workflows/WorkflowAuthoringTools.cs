@@ -198,6 +198,7 @@ public sealed partial class WorkflowAuthoringTools(
                                      ?? workflow!.Inputs.FirstOrDefault(i => string.Equals(i.Name, input, StringComparison.OrdinalIgnoreCase))?.Default
                                      ?? $"<{input}>",
             ["steps", var id, "result"] => $"<result of {id}>",
+            ["steps", var id, "outcome"] => $"<outcome of {id}>",
             ["run", "id"] => "<run id>",
             ["workflow", "name"] => workflow!.Name,
             ["failure", var key] => $"<failure {key}>",
@@ -209,7 +210,20 @@ public sealed partial class WorkflowAuthoringTools(
         foreach (var step in workflow!.Steps)
         {
             builder.AppendLine($"{++position}. {step.Id} - {step.Kind.ToString().ToLowerInvariant()}" +
-                               (step.Retries > 0 ? $", retries {step.Retries}" : string.Empty));
+                               (step.Retries > 0 ? $", retries {step.Retries}" : string.Empty) +
+                               (step.When is { } when ? $" - only when {when}" : string.Empty));
+            if (step.Skill is { } skill)
+            {
+                builder.AppendLine($"   with the skill {skill}" +
+                                   (service.FindAgentSkill(step.Agent!, skill) is null ? $" (NOT FOUND for {step.Agent})" : " (its SKILL.md is added to the task)"));
+            }
+
+            if (step.Outcomes.Count > 0)
+            {
+                builder.AppendLine($"   decides: {string.Join("; ", step.Outcomes.Select(o => o.Criterion is null ? o.Name : $"{o.Name} = {o.Criterion}"))}" +
+                                   (step.Kind == WorkflowStepKind.Agent ? " (given with complete_task)" : " (the last line of its output)"));
+            }
+
             switch (step.Kind)
             {
                 case WorkflowStepKind.Agent:
@@ -252,14 +266,16 @@ public sealed partial class WorkflowAuthoringTools(
             problems.Add($"the user must approve this version before it runs (`maxwell-cli workflow trust {workflow.Name}`, or the prompt at `workflow run`)");
         }
 
+        var notes = WorkflowValidator.Notes(workflow);
+        var noteText = notes.Count == 0 ? string.Empty : $"\nNote: {string.Join("; ", notes)}";
         if (problems.Count > 0)
         {
-            return $"It can't run yet:\n- {string.Join("\n- ", problems)}";
+            return $"It can't run yet:\n- {string.Join("\n- ", problems)}{noteText}";
         }
 
         var inputs = string.Concat(workflow.Inputs.Where(i => i.Required).Select(i => $" -i {i.Name}=..."));
         return $"OK: {workflow.Steps.Count} step{(workflow.Steps.Count == 1 ? "" : "s")} ({string.Join(" → ", workflow.Steps.Select(s => s.Id))}), ready to run: " +
-               $"`maxwell-cli workflow run {workflow.Name}{inputs}` (or ask an agent to run it).";
+               $"`maxwell-cli workflow run {workflow.Name}{inputs}` (or ask an agent to run it).{noteText}";
     }
 
     private string? Load(string name, string scope, out WorkflowDefinition? workflow)

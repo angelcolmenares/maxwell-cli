@@ -65,6 +65,11 @@ internal static class WorkflowConsole
             {
                 StreamRenderer.WriteLine($"    ✗ {problem}", ConsoleColor.Yellow);
             }
+
+            foreach (var note in WorkflowValidator.Notes(workflow))
+            {
+                StreamRenderer.WriteLine($"    note: {note}", ConsoleColor.DarkGray);
+            }
         }
 
         foreach (var problem in catalog.Problems)
@@ -254,7 +259,11 @@ internal static class WorkflowConsole
         switch (run.Status)
         {
             case WorkflowRunStatus.Succeeded:
-                StreamRenderer.WriteLine($"✔ {run.Workflow} succeeded - {run.Steps.Count} steps in {FormatDuration(elapsed)} (run {run.RunId})", ConsoleColor.Green);
+                var skipped = run.Steps.Count(s => s.Status == WorkflowStepStatus.Skipped);
+                var ran = run.Steps.Count - skipped;
+                StreamRenderer.WriteLine(
+                    $"✔ {run.Workflow} succeeded - {ran} step{(ran == 1 ? "" : "s")}" + (skipped > 0 ? $" ran, {skipped} skipped," : string.Empty) +
+                    $" in {FormatDuration(elapsed)} (run {run.RunId})", ConsoleColor.Green);
                 break;
 
             case WorkflowRunStatus.Canceled:
@@ -352,6 +361,7 @@ internal static class WorkflowConsole
                 WorkflowStepStatus.Succeeded => ("✔", ConsoleColor.Green),
                 WorkflowStepStatus.Failed => ("✘", ConsoleColor.Red),
                 WorkflowStepStatus.Running => ("…", ConsoleColor.Yellow),
+                WorkflowStepStatus.Skipped => ("⤼", ConsoleColor.DarkGray),
                 _ => ("·", ConsoleColor.DarkGray),
             };
 
@@ -361,7 +371,17 @@ internal static class WorkflowConsole
                 StreamRenderer.WriteLine($"    session: {step.SessionId}", ConsoleColor.DarkGray);
             }
 
-            var text = step.Status == WorkflowStepStatus.Failed ? step.Error : step.Result;
+            if (step.Outcome is not null)
+            {
+                StreamRenderer.WriteLine($"    outcome: {step.Outcome}", ConsoleColor.Cyan);
+            }
+
+            var text = step.Status switch
+            {
+                WorkflowStepStatus.Failed => step.Error,
+                WorkflowStepStatus.Skipped => $"skipped: {step.SkipReason}",
+                _ => step.Result,
+            };
             if (!string.IsNullOrWhiteSpace(text))
             {
                 StreamRenderer.WriteLine($"    {Shorten(text, 300)}", ConsoleColor.DarkGray);
@@ -428,13 +448,19 @@ internal static class WorkflowConsole
             var elapsed = FormatDuration(_stepTimer.Elapsed);
             if (result.Status == WorkflowStepStatus.Succeeded)
             {
-                StreamRenderer.WriteLine($"✔ {step.Id} ({elapsed})", ConsoleColor.Green);
+                StreamRenderer.WriteLine($"✔ {step.Id} ({elapsed})" + (result.Outcome is not null ? $" → {result.Outcome}" : string.Empty), ConsoleColor.Green);
             }
             else
             {
                 var firstLine = (result.Error ?? "failed").Split('\n')[0].Trim();
                 StreamRenderer.WriteLine($"✘ {step.Id} ({elapsed}): {Shorten(firstLine, 200)}", ConsoleColor.Red);
             }
+        }
+
+        public void OnStepSkipped(WorkflowStep step, string reason)
+        {
+            Console.WriteLine();
+            StreamRenderer.WriteLine($"⤼ [{WorkflowStepPosition.Of(steps, step)}/{steps.Count}] {step.Id} skipped ({reason})", ConsoleColor.DarkGray);
         }
 
         public void OnDiagnosisStarted(string agentName)

@@ -71,13 +71,38 @@ public sealed class WorkflowStep
     /// <summary>Library and run steps only; agent steps are bounded by the model calls themselves.</summary>
     public int? TimeoutSeconds { get; init; }
 
+    /// <summary>
+    /// The decision this step ends with (empty: none). An agent gives one with complete_task; a library
+    /// or command prints one as its last line. Later steps branch on it with <see cref="When"/>.
+    /// </summary>
+    public IReadOnlyList<WorkflowOutcome> Outcomes { get; init; } = [];
+
+    /// <summary>Run this step only if an earlier step's outcome matches; otherwise it's skipped.</summary>
+    public WorkflowCondition? When { get; init; }
+
+    /// <summary>Agent steps: a skill of that agent, loaded into the task (the agent applies it).</summary>
+    public string? Skill { get; init; }
+
     /// <summary>One line for displays: "agent Redactor", "library clean.py", "run: test -s …".</summary>
     public string Summary => Kind switch
     {
-        WorkflowStepKind.Agent => $"agent {Agent}",
+        WorkflowStepKind.Agent => Skill is null ? $"agent {Agent}" : $"agent {Agent}, skill {Skill}",
         WorkflowStepKind.Library => $"library {Library}",
         _ => $"run: {Run!.ReplaceLineEndings(" ").Trim()}",
     };
+}
+
+/// <param name="Name">What the step decides, e.g. "alto"; compared case-insensitively.</param>
+/// <param name="Criterion">When to choose it (shown to the agent), if given.</param>
+public sealed record WorkflowOutcome(string Name, string? Criterion);
+
+/// <summary><c>when: analyze is high</c> / <c>is high, medium</c> / <c>is not low</c>.</summary>
+public sealed record WorkflowCondition(string StepId, bool Negated, IReadOnlyList<string> Values)
+{
+    public bool IsMetBy(string? outcome) =>
+        outcome is not null && Values.Contains(outcome, StringComparer.OrdinalIgnoreCase) != Negated;
+
+    public override string ToString() => $"{StepId} is {(Negated ? "not " : string.Empty)}{string.Join(", ", Values)}";
 }
 
 /// <summary>What happens after a step fails (beyond stopping, the report and the console message).</summary>

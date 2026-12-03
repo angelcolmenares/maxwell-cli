@@ -24,6 +24,9 @@ public interface IWorkflowObserver
 
     void OnStepFinished(WorkflowStep step, WorkflowStepRun result) { }
 
+    /// <summary>A step whose <c>when:</c> didn't match; <paramref name="reason"/> says why ("analyze = low").</summary>
+    void OnStepSkipped(WorkflowStep step, string reason) { }
+
     void OnDiagnosisStarted(string agentName) { }
 
     void OnNotifying(string description) { }
@@ -89,7 +92,8 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
         WorkflowDefinition workflow, IReadOnlyDictionary<string, string> givenInputs)
     {
         var problems = WorkflowValidator.Validate(
-            workflow, service.LoadAgents().Select(a => a.Name).ToList(), service.LoadLibraries(), service.LibraryTrust).ToList();
+            workflow, service.LoadAgents().Select(a => a.Name).ToList(), service.LoadLibraries(), service.LibraryTrust,
+            (agent, skill) => service.FindAgentSkill(agent, skill) is not null).ToList();
         var (inputs, inputProblems) = WorkflowValidator.ResolveInputs(workflow, givenInputs);
         problems.AddRange(inputProblems);
         return (inputs, problems);
@@ -157,7 +161,7 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
         {
             var step = workflow.Steps[i];
             var previous = run.Step(step.Id);
-            keep = keep && (fromIndex < 0 || i < fromIndex) && previous is { Status: WorkflowStepStatus.Succeeded };
+            keep = keep && (fromIndex < 0 || i < fromIndex) && previous is { Status: WorkflowStepStatus.Succeeded or WorkflowStepStatus.Skipped };
             steps.Add(keep ? previous! : new WorkflowStepRun { Id = step.Id, Summary = step.Summary });
         }
 
@@ -224,8 +228,21 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
         foreach (var step in workflow.Steps)
         {
             var record = run.Step(step.Id)!;
-            if (record.Status == WorkflowStepStatus.Succeeded)
+            if (record.Status is WorkflowStepStatus.Succeeded or WorkflowStepStatus.Skipped)
             {
+                continue;
+            }
+
+            if (step.When is { } when && SkipReason(run, when) is { } reason)
+            {
+                record.Summary = step.Summary;
+                record.Status = WorkflowStepStatus.Skipped;
+                record.SkipReason = reason;
+                record.Result = record.Error = record.Outcome = null;
+                record.Attempts = 0;
+                record.StartedAt = record.FinishedAt = null;
+                store.Save(run);
+                observer.OnStepSkipped(step, reason);
                 continue;
             }
 
@@ -234,6 +251,8 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
             record.Attempts = 0;
             record.Error = null;
             record.Result = null;
+            record.Outcome = null;
+            record.SkipReason = null;
 
             for (var attempt = 1; attempt <= attempts; attempt++)
             {
@@ -250,6 +269,18 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
                     record.Result = result;
                     record.Error = error;
                     record.Status = succeeded ? WorkflowStepStatus.Succeeded : WorkflowStepStatus.Failed;
+
+                    // A library or command decides with the last line of its output.
+                    if (succeeded && step.Outcomes.Count > 0 && step.Kind != WorkflowStepKind.Agent)
+                    {
+                        var last = (result ?? string.Empty).Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0) ?? string.Empty;
+                        record.Outcome = step.Outcomes.FirstOrDefault(o => string.Equals(o.Name, last, StringComparison.OrdinalIgnoreCase))?.Name;
+                        if (record.Outcome is null)
+                        {
+                            record.Status = WorkflowStepStatus.Failed;
+                            record.Error = $"the last line of its output was \"{last}\"; it must be one of: {string.Join(", ", step.Outcomes.Select(o => o.Name))}";
+                        }
+                    }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -304,12 +335,15 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
         {
             case WorkflowStepKind.Agent:
             {
-                var description = WorkflowTemplate.Render(step.Task!, Resolve);
-                var task = service.Tasks.Create(service.GetProjectId(), step.Agent!, $"workflow {workflow.Name} ({run.RunId})", description);
+                var description = BuildAgentTask(step, WorkflowTemplate.Render(step.Task!, Resolve));
+                var task = service.Tasks.Create(
+                    service.GetProjectId(), step.Agent!, $"workflow {workflow.Name} ({run.RunId})", description,
+                    step.Outcomes.Select(o => o.Name).ToList());
                 record.TaskId = task.Id;
 
                 var finished = await RunAgentTaskAsync(task, workflow.Permissions, allowAll: null, observer, cancellationToken);
                 record.SessionId = finished.SessionId;
+                record.Outcome = finished.Outcome;
                 return finished.Status == WorkItemStatus.Done
                     ? (true, finished.Result, null)
                     : (false, null, finished.Result ?? "the agent failed the task");
@@ -428,12 +462,71 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
         return parts switch
         {
             ["inputs", var name] => run.Inputs.TryGetValue(name, out var value) ? value : null,
-            ["steps", var id, "result"] => run.Step(id) is { Status: WorkflowStepStatus.Succeeded } step ? step.Result ?? string.Empty : null,
+            // A skipped step (a branch not taken) has an empty result and outcome.
+            ["steps", var id, "result"] => run.Step(id) switch
+            {
+                { Status: WorkflowStepStatus.Succeeded } step => step.Result ?? string.Empty,
+                { Status: WorkflowStepStatus.Skipped } => string.Empty,
+                _ => null,
+            },
+            ["steps", var id, "outcome"] => run.Step(id) switch
+            {
+                { Status: WorkflowStepStatus.Succeeded } step => step.Outcome ?? string.Empty,
+                { Status: WorkflowStepStatus.Skipped } => string.Empty,
+                _ => null,
+            },
             ["run", "id"] => run.RunId,
             ["workflow", "name"] => workflow.Name,
             ["failure", var key] when failure is not null => failure.TryGetValue(key, out var value) ? value : null,
             _ => null,
         };
+    }
+
+    /// <summary>Null when the condition holds; otherwise why the step is skipped.</summary>
+    private static string? SkipReason(WorkflowRun run, WorkflowCondition when)
+    {
+        var decider = run.Step(when.StepId);
+        return decider switch
+        {
+            { Status: WorkflowStepStatus.Succeeded } when when.IsMetBy(decider.Outcome) => null,
+            { Status: WorkflowStepStatus.Succeeded } => $"{decider.Id} = {decider.Outcome ?? "(none)"}",
+            { Status: WorkflowStepStatus.Skipped } => $"{decider.Id} was skipped",
+            _ => $"{when.StepId} didn't run",
+        };
+    }
+
+    /// <summary>
+    /// The agent's task: the step's text, then the skill to apply (its SKILL.md, loaded here so the
+    /// agent doesn't have to decide to load it), then the decision it must end with.
+    /// </summary>
+    private string BuildAgentTask(WorkflowStep step, string task)
+    {
+        var builder = new StringBuilder(task.TrimEnd());
+        if (step.Skill is { } skill && service.FindAgentSkill(step.Agent!, skill) is { } skillFile)
+        {
+            builder.AppendLine().AppendLine();
+            builder.AppendLine($"## Skill: {skill}");
+            builder.AppendLine();
+            builder.AppendLine($"Apply this skill to the task - it's part of your instructions for it. Files it mentions are in {Path.GetDirectoryName(skillFile)}.");
+            builder.AppendLine();
+            builder.AppendLine(File.ReadAllText(skillFile).Trim());
+        }
+
+        if (step.Outcomes.Count > 0)
+        {
+            builder.AppendLine().AppendLine();
+            builder.AppendLine("## Decision");
+            builder.AppendLine();
+            builder.AppendLine("This task ends with a decision. When you call complete_task, set outcome to exactly one of:");
+            foreach (var outcome in step.Outcomes)
+            {
+                builder.AppendLine(outcome.Criterion is null ? $"- {outcome.Name}" : $"- {outcome.Name}: {outcome.Criterion}");
+            }
+
+            builder.AppendLine("Put your reasoning - what you found and why that outcome - in result.");
+        }
+
+        return builder.ToString().TrimEnd();
     }
 
     private async Task HandleFailureAsync(
@@ -623,8 +716,14 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
         builder.AppendLine();
         foreach (var s in run.Steps)
         {
-            var result = s.Status == WorkflowStepStatus.Succeeded && !string.IsNullOrWhiteSpace(s.Result) ? $" - {Shorten(s.Result, 200)}" : string.Empty;
-            builder.AppendLine($"- {s.Id} ({s.Summary}): {s.Status}{result}");
+            var detail = s.Status switch
+            {
+                WorkflowStepStatus.Succeeded => (s.Outcome is not null ? $" → {s.Outcome}" : string.Empty) +
+                                                (!string.IsNullOrWhiteSpace(s.Result) ? $" - {Shorten(s.Result, 200)}" : string.Empty),
+                WorkflowStepStatus.Skipped => $" ({s.SkipReason})",
+                _ => string.Empty,
+            };
+            builder.AppendLine($"- {s.Id} ({s.Summary}): {s.Status}{detail}");
         }
     }
 

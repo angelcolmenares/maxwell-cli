@@ -136,13 +136,34 @@ public sealed class TaskBoardTool(TaskStore store, MaxwellConfigRepository confi
         }
     }
 
-    [Description("Mark a task assigned to you as done, recording a short result for whoever created it.")]
+    [Description(
+        "Mark a task assigned to you as done, recording a short result for whoever created it. If the task " +
+        "lists possible outcomes, also give the one you decided on.")]
     public string CompleteTask(
         [Description("The task id.")]
         string taskId,
         [Description("What you did and where any output lives (file paths, key findings). Keep it concise.")]
-        string result)
-        => Finish(taskId, WorkItemStatus.Done, result);
+        string result,
+        [Description("Only for tasks that list possible outcomes: exactly one of them.")]
+        string? outcome = null)
+    {
+        // A task that ends with a decision can't be completed without a valid one: the workflow branches on it.
+        var task = store.Find(projectId, taskId);
+        if (task?.Outcomes is { Count: > 0 } allowed && IsMe(task.AssignedAgent) && task.Status is not (WorkItemStatus.Done or WorkItemStatus.Failed))
+        {
+            var chosen = allowed.FirstOrDefault(o => string.Equals(o, outcome?.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (chosen is null)
+            {
+                return $"Not completed: this task needs an outcome, exactly one of: {string.Join(", ", allowed)}" +
+                       (string.IsNullOrWhiteSpace(outcome) ? "." : $" (not \"{outcome}\").") +
+                       " Call complete_task again with outcome set, and your reasoning in result.";
+            }
+
+            return Finish(taskId, WorkItemStatus.Done, result, chosen);
+        }
+
+        return Finish(taskId, WorkItemStatus.Done, result);
+    }
 
     [Description("Mark a task assigned to you as failed because you cannot complete it, with the reason.")]
     public string FailTask(
@@ -152,7 +173,7 @@ public sealed class TaskBoardTool(TaskStore store, MaxwellConfigRepository confi
         string reason)
         => Finish(taskId, WorkItemStatus.Failed, reason);
 
-    private string Finish(string taskId, WorkItemStatus outcome, string text)
+    private string Finish(string taskId, WorkItemStatus outcome, string text, string? decision = null)
     {
         var task = store.Find(projectId, taskId);
         if (task is null) return $"Error: no task with id '{taskId}'.";
@@ -164,9 +185,10 @@ public sealed class TaskBoardTool(TaskStore store, MaxwellConfigRepository confi
             t.Status = outcome;
             t.CompletedAt = DateTimeOffset.UtcNow;
             t.Result = text;
+            t.Outcome = decision;
         });
 
-        return $"Marked {task.Id} as {outcome}.";
+        return decision is null ? $"Marked {task.Id} as {outcome}." : $"Marked {task.Id} as {outcome}, outcome: {decision}.";
     }
 
     private bool IsMe(string name) => string.Equals(name, agentName, StringComparison.OrdinalIgnoreCase);

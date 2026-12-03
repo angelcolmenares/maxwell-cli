@@ -40,6 +40,15 @@ public sealed class WorkItem
     /// <summary>What the agent reported via complete_task/fail_task, or why a run failed.</summary>
     public string? Result { get; set; }
 
+    /// <summary>
+    /// When set, the task ends with a decision: complete_task must give one of these as its outcome
+    /// (a workflow step's <c>outcomes:</c>, which its <c>when:</c> conditions branch on).
+    /// </summary>
+    public List<string>? Outcomes { get; set; }
+
+    /// <summary>The decision complete_task gave - one of <see cref="Outcomes"/>.</summary>
+    public string? Outcome { get; set; }
+
     /// <summary>The session that worked this task, so it can be inspected/resumed with `maxwell-cli --session`.</summary>
     public string? SessionId { get; set; }
 }

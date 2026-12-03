@@ -154,6 +154,29 @@ public sealed class MaxwellSessionService
     /// <summary>The agents in agents.json.</summary>
     public IReadOnlyList<AgentConfig> LoadAgents() => _config.LoadAgents();
 
+    /// <summary>
+    /// The SKILL.md of one of an agent's skills (skills/{agent}/{skill}/ in the project, then in
+    /// ~/.maxwell), or null when the agent has no such skill.
+    /// </summary>
+    public string? FindAgentSkill(string agentName, string skillName)
+    {
+        if (skillName.IndexOfAny(['/', '\\']) >= 0 || skillName.Contains("..", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        foreach (var dir in new[] { _paths.GetWorkingAgentSkillsDir(agentName), _paths.GetHomeAgentSkillsDir(agentName) })
+        {
+            var file = Path.Combine(dir, skillName, "SKILL.md");
+            if (File.Exists(file))
+            {
+                return file;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The id of the project (working directory) this process is running in, creating its .maxwell folders if needed.</summary>
     public string GetProjectId() => _bootstrapper.EnsureWorkingStructure().Id;
 

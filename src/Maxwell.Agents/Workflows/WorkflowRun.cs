@@ -23,6 +23,9 @@ public enum WorkflowStepStatus
     Running,
     Succeeded,
     Failed,
+
+    /// <summary>Its <c>when:</c> didn't match (or the step it depends on was skipped).</summary>
+    Skipped,
 }
 
 /// <summary>
@@ -70,6 +73,12 @@ public sealed class WorkflowStepRun
 
     /// <summary>Why the last attempt failed.</summary>
     public string? Error { get; set; }
+
+    /// <summary>The decision it ended with, when it declares outcomes: <c>{{steps.id.outcome}}</c>.</summary>
+    public string? Outcome { get; set; }
+
+    /// <summary>For a skipped step: why ("analyze = low").</summary>
+    public string? SkipReason { get; set; }
 
     /// <summary>Agent steps: the task on the board and the session that worked it.</summary>
     public string? TaskId { get; set; }
