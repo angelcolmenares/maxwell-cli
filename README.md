@@ -1000,13 +1000,20 @@ Optional: `retries:` (0-5 extra attempts) and, for libraries and commands, `time
 `{{steps.<id>.result}}` (an earlier step's result), `{{run.id}}` and `{{workflow.name}}`. A
 reference that doesn't resolve is an error, never an empty string. In `run:` commands values are
 passed as shell variables, not pasted into the command, so a file name or an agent's result with
-quotes, spaces or `$(...)` in it is data and can't change the command. YAML tip: a value with `: `
-in it, or one that starts with `{{`, needs quotes - or write it as a block (`run: |` and the command
-on the next lines).
+quotes, spaces or `$(...)` in it is data and can't change the command.
+
+**Quoting in `run:`.** Quote a reference or don't - both are right. Maxwell writes each value to
+fit where it sits, so it always arrives as exactly one word, never split at spaces or expanded as a
+glob: `test -s {{inputs.out}}`, `test -s "{{inputs.out}}"`, `echo "report: {{inputs.out}}"`,
+`'{{inputs.out}}'` and a heredoc body (`cat <<EOF`) all get the value as written. The one place it
+can't work is a heredoc with a quoted delimiter (`<<'EOF'`), where bash expands nothing;
+`workflow list` reports that. In YAML, a value with `: ` in it, or one that starts with `{{`, needs
+quotes - or write it as a block (`run: |` and the command on the next lines).
 
 **Checked before step 1:** agents exist in `agents.json`, libraries exist (and project ones are
 approved), every `{{...}}` refers to something available at that point, permission rules parse,
-and required inputs were given. `maxwell-cli workflow list` shows the same problems.
+no `run:` reference sits in a quoted heredoc, and required inputs were given. `maxwell-cli workflow list` shows
+the same problems.
 
 **When a step fails** (after its retries) the run stops, and:
 

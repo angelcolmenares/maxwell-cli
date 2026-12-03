@@ -53,6 +53,10 @@ public static class WorkflowValidator
                 _ => [step.Run ?? string.Empty],
             };
             CheckReferences(texts, label, available, workflow, errors);
+            if (step.Kind == WorkflowStepKind.Run)
+            {
+                CheckShellReferences(step.Run ?? string.Empty, label, errors);
+            }
 
             available.Add($"steps.{step.Id}.result");
         }
@@ -81,7 +85,15 @@ public static class WorkflowValidator
 
                 var notifyAvailable = new HashSet<string>(available.Where(r => !r.StartsWith("steps.", StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase);
                 notifyAvailable.UnionWith(FailureReferences);
-                CheckReferences(notify.Library is not null ? notify.Args : [notify.Run ?? string.Empty], "on_failure.notify", notifyAvailable, workflow, errors);
+                if (notify.Library is not null)
+                {
+                    CheckReferences(notify.Args, "on_failure.notify", notifyAvailable, workflow, errors);
+                }
+                else
+                {
+                    CheckReferences([notify.Run ?? string.Empty], "on_failure.notify", notifyAvailable, workflow, errors);
+                    CheckShellReferences(notify.Run ?? string.Empty, "on_failure.notify", errors);
+                }
             }
         }
 
@@ -163,6 +175,19 @@ public static class WorkflowValidator
                 _ => "unknown name",
             };
             errors.Add($"{label}: {{{{{reference}}}}} - {hint}");
+        }
+    }
+
+    /// <summary>
+    /// A reference in a <c>run:</c> command is written to fit where it sits (quoted or not - see
+    /// <see cref="WorkflowTemplate.RenderForShell"/>); the one place it can't work is a heredoc with a
+    /// quoted delimiter, where bash expands nothing.
+    /// </summary>
+    private static void CheckShellReferences(string command, string label, List<string> errors)
+    {
+        foreach (var reference in WorkflowTemplate.UnexpandableReferences(command).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            errors.Add($"{label}: {WorkflowTemplate.QuotedHeredocProblem(reference)}");
         }
     }
 }
