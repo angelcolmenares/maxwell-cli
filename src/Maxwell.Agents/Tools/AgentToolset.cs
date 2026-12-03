@@ -22,6 +22,12 @@ public enum AgentToolProfile
     /// every write, edit and test run asks the user. For <see cref="MaxwellBootstrapper.LibrarySmithAgentName"/>.
     /// </summary>
     LibraryAuthoring,
+
+    /// <summary>
+    /// list/read/write/edit/validate/preview workflows (home or project), plus the agents and libraries
+    /// to build them from, no bash; every write and edit asks the user. For <see cref="MaxwellBootstrapper.WorkflowSmithAgentName"/>.
+    /// </summary>
+    WorkflowAuthoring,
 }
 
 /// <summary>
@@ -148,6 +154,24 @@ public static class AgentToolset
         AIFunctionFactory.Create(authoring.EditLibrary, name: "edit_library"),
         AIFunctionFactory.Create(authoring.ValidateLibrary, name: "validate_library"),
         AIFunctionFactory.Create(authoring.TestLibrary, name: "test_library"),
+    ];
+
+    /// <summary>
+    /// WorkflowSmith's tools: the workflows, agents and libraries there are (list_workflows, list_agents,
+    /// list_libraries, get_library) plus authoring (read/write/edit/validate/preview_workflow). No bash
+    /// and nothing that runs a workflow: writes ask the user, and the user runs what was written.
+    /// </summary>
+    public static IReadOnlyList<AITool> CreateWorkflowAuthoringTools(Libraries.LibraryTools libraries, Workflows.WorkflowAuthoringTools authoring) =>
+    [
+        AIFunctionFactory.Create(authoring.ListWorkflows, name: "list_workflows"),
+        AIFunctionFactory.Create(authoring.ListAgents, name: "list_agents"),
+        AIFunctionFactory.Create(libraries.ListLibraries, name: "list_libraries"),
+        AIFunctionFactory.Create(libraries.GetLibrary, name: "get_library"),
+        AIFunctionFactory.Create(authoring.ReadWorkflow, name: "read_workflow"),
+        AIFunctionFactory.Create(authoring.WriteWorkflow, name: "write_workflow"),
+        AIFunctionFactory.Create(authoring.EditWorkflow, name: "edit_workflow"),
+        AIFunctionFactory.Create(authoring.ValidateWorkflow, name: "validate_workflow"),
+        AIFunctionFactory.Create(authoring.PreviewWorkflow, name: "preview_workflow"),
     ];
 
     /// <summary>

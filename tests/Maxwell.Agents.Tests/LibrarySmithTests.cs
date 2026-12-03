@@ -259,7 +259,7 @@ public sealed class LibrarySmithTests : IDisposable
 
         var smith = Assert.Single(Agents(), a => a.Name == MaxwellBootstrapper.LibrarySmithAgentName);
         Assert.Equal(("bosgame", "qwen3-coder", "LibraryAuthoring"), (smith.Connection, smith.Model, smith.ToolProfile));
-        Assert.Equal(3, Agents().Count);
+        Assert.Equal(4, Agents().Count); // + WorkflowSmith, added the same way
 
         // The user removes it: it stays removed.
         File.WriteAllText(_paths.AgentsFile, JsonSerializer.Serialize(Agents().Where(a => a.Name != "LibrarySmith").ToList(), MaxwellJson.Options));

@@ -35,7 +35,7 @@ maxwell/
 - [Attaching files with `@`](#attaching-files-with-)
 - [Libraries](#libraries) (runnable scripts agents can discover and use), [LibrarySmith](#librarysmith)
 - [Tasks and `maxwell-cli work`](#tasks-and-maxwell-cli-work)
-- [Workflows](#workflows) (steps Maxwell runs in order, stopping, diagnosing and alerting on failure)
+- [Workflows](#workflows) (steps Maxwell runs in order, stopping, diagnosing and alerting on failure), [WorkflowSmith](#workflowsmith)
 - [Tool discovery](#tool-discovery) (how agents find tools; not web search)
 - [Plugins](#plugins)
 - [Hooks](#hooks)
@@ -133,9 +133,10 @@ or `/c/...`, not WSL's `/mnt/c/...`), the working directory and today's date.
 `ProjectId` is derived from the full, sanitized path of the working directory
 (so two folders named e.g. `app` in different locations get separate session
 histories). `{HomeDirectory}/.maxwell` is bootstrapped on first run with a
-default `llama-cpp` connection (`http://localhost:8080/v1`) and four default
+default `llama-cpp` connection (`http://localhost:8080/v1`) and five default
 agents — `Maxwell` (general-purpose), `SkillSmith`, `AgentSmith` (see
-below) and `LibrarySmith` (see [Libraries](#librarysmith)) — edit
+below), `LibrarySmith` (see [Libraries](#librarysmith)) and `WorkflowSmith`
+(see [Workflows](#workflowsmith)) — edit
 `connections.json`/`agents.json` to point at your actual llama.cpp server and
 model name. A built-in agent added in a later version is added to an existing
 `agents.json` once, with the same connection and model as `Maxwell`.
@@ -1082,6 +1083,44 @@ you> run the sales report with data/q3.csv
 - **The result** lists each step's outcome; after a failure, the error, the diagnosis, the report
   and the run id - which the agent (or you, with `maxwell-cli workflow resume`) uses once the cause
   is fixed. Esc stops the run cleanly and it stays resumable.
+
+### WorkflowSmith
+
+`WorkflowSmith` is a built-in agent that writes workflows for you: describe the process, and it
+designs the steps from your agents and libraries, writes the YAML, validates it and previews what
+each step will get.
+
+```bash
+maxwell-cli --agent WorkflowSmith
+```
+
+```
+you> a workflow that counts a file's lines and has Redactor summarize them in out/summary.md
+  ⚠ write wants to create .maxwell/workflows/line-count.yaml (13 lines)
+    [y] yes  [n] no  [d] content  › y
+  ✓ write_workflow  line-count  5.8s
+  ✓ validate_workflow  line-count  0.0s
+  ✓ preview_workflow  line-count  0.0s
+WorkflowSmith> line-count is ready: maxwell-cli workflow run line-count -i file=...
+```
+
+Its tools (profile `WorkflowAuthoring`, no `bash`, nothing that runs a workflow):
+
+- what there is to build with: `list_workflows`, `list_agents` (with the first line of each agent's
+  instructions), `list_libraries`, `get_library`;
+- authoring: `read_workflow`, `write_workflow`, `edit_workflow`;
+- checking: `validate_workflow` (the same checks as before step 1, plus whether this version is
+  approved) and `preview_workflow` (each step's task, arguments or command with example inputs;
+  earlier results show as `<result of id>`).
+
+Workflows go to the project's `.maxwell/workflows` (the default - they usually name the project's
+files) or `~/.maxwell/workflows` when you ask. A workflow runs commands and agents unattended, so
+**every write and edit shows you the file or the change and needs a yes** (`[d]` shows it; no
+"always"). A project workflow you approved that way is approved to run - you saw exactly that file -
+until it changes. A file that doesn't parse is refused before you're asked; a missing agent or
+library is reported after writing, so WorkflowSmith can name what LibrarySmith or AgentSmith should
+make next. Without a user to ask (`maxwell-cli work`), it refuses to write unless the session was
+started with `--allow-all`.
 
 ## Tool discovery
 
