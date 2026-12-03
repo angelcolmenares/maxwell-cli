@@ -245,6 +245,9 @@ public sealed class MaxwellSessionService
             AgentToolProfile.LibraryAuthoring => AgentToolset.CreateLibraryAuthoringTools(
                 new LibraryTools(LoadLibraries(), _paths.WorkingRoot, LibraryTrust, () => null, LoadLibraries),
                 new LibraryAuthoringTools(_paths, LibraryTrust, () => PermissionPrompt, () => AllowAllTools)),
+            AgentToolProfile.WorkflowAuthoring => AgentToolset.CreateWorkflowAuthoringTools(
+                new LibraryTools(LoadLibraries(), _paths.WorkingRoot, LibraryTrust, () => null, LoadLibraries),
+                new Workflows.WorkflowAuthoringTools(this, () => PermissionPrompt, () => AllowAllTools)),
             _ => AgentToolset.CreateBuiltInTools(_paths.WorkingRoot, _converters),
         };
 
