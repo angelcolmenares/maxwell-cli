@@ -22,7 +22,8 @@ public static class WorkflowValidator
         WorkflowDefinition workflow,
         IReadOnlyCollection<string> agentNames,
         LibraryCatalog libraries,
-        LibraryTrustStore libraryTrust)
+        LibraryTrustStore libraryTrust,
+        Func<string, string, bool>? agentHasSkill = null)
     {
         var errors = new List<string>();
         var agents = new HashSet<string>(agentNames, StringComparer.OrdinalIgnoreCase);
@@ -35,10 +36,19 @@ public static class WorkflowValidator
         foreach (var step in workflow.Steps)
         {
             var label = $"step '{step.Id}'";
+            if (step.When is { } when)
+            {
+                CheckCondition(when, label, workflow, step, errors);
+            }
+
             switch (step.Kind)
             {
                 case WorkflowStepKind.Agent when !agents.Contains(step.Agent!):
                     errors.Add($"{label}: no agent named '{step.Agent}' in agents.json");
+                    break;
+
+                case WorkflowStepKind.Agent when step.Skill is { } skill && agentHasSkill is not null && !agentHasSkill(step.Agent!, skill):
+                    errors.Add($"{label}: {step.Agent} has no skill '{skill}' (skills/{step.Agent}/{skill}/SKILL.md, in ~/.maxwell or the project)");
                     break;
 
                 case WorkflowStepKind.Library:
@@ -59,6 +69,10 @@ public static class WorkflowValidator
             }
 
             available.Add($"steps.{step.Id}.result");
+            if (step.Outcomes.Count > 0)
+            {
+                available.Add($"steps.{step.Id}.outcome");
+            }
         }
 
         foreach (var rule in workflow.Permissions)
@@ -137,6 +151,62 @@ public static class WorkflowValidator
         return (values, errors);
     }
 
+    private static void CheckCondition(WorkflowCondition when, string label, WorkflowDefinition workflow, WorkflowStep step, List<string> errors)
+    {
+        var steps = workflow.Steps.ToList();
+        var target = steps.FirstOrDefault(s => string.Equals(s.Id, when.StepId, StringComparison.OrdinalIgnoreCase));
+        if (target is null)
+        {
+            errors.Add($"{label}: when - there is no step '{when.StepId}'");
+            return;
+        }
+
+        if (steps.IndexOf(target) >= steps.IndexOf(step))
+        {
+            errors.Add($"{label}: when - step '{target.Id}' doesn't run before this one");
+            return;
+        }
+
+        if (target.Outcomes.Count == 0)
+        {
+            errors.Add($"{label}: when - step '{target.Id}' declares no outcomes (add outcomes: [...] to it)");
+            return;
+        }
+
+        foreach (var value in when.Values.Where(v => !target.Outcomes.Any(o => string.Equals(o.Name, v, StringComparison.OrdinalIgnoreCase))))
+        {
+            errors.Add($"{label}: when - '{value}' isn't an outcome of '{target.Id}' ({string.Join(", ", target.Outcomes.Select(o => o.Name))})");
+        }
+    }
+
+    /// <summary>
+    /// Not errors, but likely oversights: an outcome no step's <c>when:</c> handles (when the workflow
+    /// branches on that step at all). Shown by <c>workflow list</c> and validate_workflow.
+    /// </summary>
+    public static IReadOnlyList<string> Notes(WorkflowDefinition workflow)
+    {
+        var notes = new List<string>();
+        foreach (var decider in workflow.Steps.Where(s => s.Outcomes.Count > 0))
+        {
+            var conditions = workflow.Steps
+                .Where(s => s.When is { } w && string.Equals(w.StepId, decider.Id, StringComparison.OrdinalIgnoreCase))
+                .Select(s => s.When!)
+                .ToList();
+            if (conditions.Count == 0)
+            {
+                continue;
+            }
+
+            var unhandled = decider.Outcomes.Where(o => !conditions.Any(c => c.IsMetBy(o.Name))).Select(o => o.Name).ToList();
+            if (unhandled.Count > 0)
+            {
+                notes.Add($"no step runs when {decider.Id} is {string.Join(" or ", unhandled)} - intended?");
+            }
+        }
+
+        return notes;
+    }
+
     private static void CheckLibrary(string name, string label, LibraryCatalog libraries, LibraryTrustStore trust, List<string> errors)
     {
         var library = libraries.Find(name, out var problem);
@@ -170,7 +240,14 @@ public static class WorkflowValidator
                         ? "a step's result isn't available when notifying"
                         : $"step '{id}' doesn't run before this one",
                 ["steps", var id, "result"] => $"there is no step '{id}'",
-                ["steps", ..] => "use {{steps.<id>.result}}",
+                ["steps", var id, "outcome"] when workflow.Steps.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase)) is { } target
+                    => target.Outcomes.Count == 0
+                        ? $"step '{id}' declares no outcomes"
+                        : label.StartsWith("on_failure", StringComparison.Ordinal)
+                            ? "a step's outcome isn't available when notifying"
+                            : $"step '{id}' doesn't run before this one",
+                ["steps", var id, "outcome"] => $"there is no step '{id}'",
+                ["steps", ..] => "use {{steps.<id>.result}} or {{steps.<id>.outcome}}",
                 ["failure", ..] => "failure.* is only for on_failure.notify",
                 _ => "unknown name",
             };

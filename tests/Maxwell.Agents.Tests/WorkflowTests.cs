@@ -277,6 +277,102 @@ public sealed class WorkflowDefinitionTests
     }
 
     [Fact]
+    public void OutcomesWhenAndSkill_AreRead()
+    {
+        var workflow = Parse("""
+            steps:
+              - id: analyze
+                agent: Analyst
+                skill: risk-rules
+                task: Grade it.
+                outcomes: { high: "a serious accident", medium: one factor, low: }
+              - id: call
+                when: analyze is high
+                run: echo call
+              - id: either
+                when: "analyze is not low , medium"
+                run: echo x
+            """);
+
+        Assert.Equal(["high", "medium", "low"], workflow.Steps[0].Outcomes.Select(o => o.Name));
+        Assert.Equal(["a serious accident", "one factor", null], workflow.Steps[0].Outcomes.Select(o => o.Criterion));
+        Assert.Equal("risk-rules", workflow.Steps[0].Skill);
+        Assert.Equal("agent Analyst, skill risk-rules", workflow.Steps[0].Summary);
+        Assert.Equal("analyze is high", workflow.Steps[1].When!.ToString());
+        Assert.Equal("analyze is not low, medium", workflow.Steps[2].When!.ToString());
+        Assert.True(workflow.Steps[2].When!.IsMetBy("HIGH"));
+        Assert.False(workflow.Steps[2].When!.IsMetBy("Medium"));
+        Assert.False(workflow.Steps[2].When!.IsMetBy(null));
+    }
+
+    [Theory]
+    [InlineData("steps:\n  - id: a\n    run: ls\n    outcomes: [only]", "step 'a': outcomes needs at least two choices")]
+    [InlineData("steps:\n  - id: a\n    run: ls\n    outcomes: [yes, YES]", "step 'a': outcome 'yes' is listed twice")]
+    [InlineData("steps:\n  - id: a\n    run: ls\n    outcomes: [very high, low]", "step 'a': outcome 'very high' - use letters")]
+    [InlineData("steps:\n  - id: a\n    run: ls\n    outcomes: high", "step 'a': outcomes is a list")]
+    [InlineData("steps:\n  - id: a\n    run: ls\n    when: a == high", "step 'a': when must read")]
+    [InlineData("steps:\n  - id: a\n    run: ls\n    skill: x", "step 'a': skill is only for agent steps")]
+    public void BranchingMistakes_AreReported(string yaml, string expected)
+    {
+        Assert.Contains(expected, ParseError(yaml));
+    }
+
+    [Fact]
+    public void TheValidator_ChecksConditionsOutcomesAndSkills()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "maxwell-wfb-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var workflow = Parse("""
+                steps:
+                  - id: early
+                    when: analyze is high
+                    run: echo too early
+                  - id: plain
+                    run: echo "{{steps.plain2.outcome}}"
+                  - id: analyze
+                    agent: Analyst
+                    skill: risk-rules
+                    task: Grade it.
+                    outcomes: [high, medium, low]
+                  - id: typo
+                    when: analyze is hihg
+                    run: echo "{{steps.analyze.outcome}} {{steps.plain.outcome}}"
+                  - id: plain2
+                    when: plain is done
+                    run: echo x
+                  - id: ghost
+                    when: nobody is x
+                    agent: Analyst
+                    skill: other-skill
+                    task: hi
+                """);
+
+            var problems = WorkflowValidator.Validate(workflow, ["Analyst"], LibraryCatalog.Load(root, root),
+                new LibraryTrustStore(Path.Combine(root, "t.json")), (agent, skill) => skill == "risk-rules");
+
+            Assert.Equal(
+            [
+                "step 'early': when - step 'analyze' doesn't run before this one",
+                "step 'plain': {{steps.plain2.outcome}} - step 'plain2' declares no outcomes",
+                "step 'typo': when - 'hihg' isn't an outcome of 'analyze' (high, medium, low)",
+                "step 'typo': {{steps.plain.outcome}} - step 'plain' declares no outcomes",
+                "step 'plain2': when - step 'plain' declares no outcomes (add outcomes: [...] to it)",
+                "step 'ghost': when - there is no step 'nobody'",
+                "step 'ghost': Analyst has no skill 'other-skill' (skills/Analyst/other-skill/SKILL.md, in ~/.maxwell or the project)",
+            ], problems);
+
+            // medium and low have no step - a note, not an error ("typo" matches nothing; "early" handles high).
+            Assert.Equal(["no step runs when analyze is medium or low - intended?"], WorkflowValidator.Notes(workflow));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Inputs_UseDefaults_AndMustBeDeclared()
     {
         var workflow = Parse("inputs:\n  file: { description: The workbook }\n  out: { default: o.md }\nsteps:\n  - id: a\n    run: ls");
@@ -633,6 +729,148 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
         Assert.Equal(LibraryTrustStore.Status.Unknown, new WorkflowRunner(service).TrustStatus(new WorkflowRunner(service).LoadWorkflows().Find("proj", out _)!));
     }
 
+    [Fact]
+    public async Task ACommandsLastLine_PicksTheBranch_AndOtherBranchesAreSkipped()
+    {
+        var service = CreateService();
+        var workflow = Define("""
+            inputs:
+              score: {}
+            steps:
+              - id: classify
+                run: |
+                  echo "score {{inputs.score}}"
+                  if [ "{{inputs.score}}" -ge 70 ]; then echo HIGH; elif [ "{{inputs.score}}" -ge 30 ]; then echo medium; else echo low; fi
+                outcomes: [high, medium, low]
+              - id: call
+                when: classify is high
+                run: echo calling; echo calling > branch.txt
+              - id: mail
+                when: classify is medium, high
+                run: echo "mail after [{{steps.call.result}}]" >> branch.txt
+              - id: policy
+                when: classify is not high, medium
+                run: echo policy > branch.txt
+              - id: after-policy
+                when: policy is never, ever
+                run: echo unreachable
+              - id: log
+                run: echo "{{steps.classify.outcome}}|{{steps.policy.result}}" > log.txt
+            """.Replace("policy is never, ever", "classify is low"));
+        var runner = new WorkflowRunner(service);
+        var recorder = new Recorder();
+
+        var run = await runner.RunAsync(workflow, Inputs(("score", "50")), recorder);
+
+        Assert.Equal(WorkflowRunStatus.Succeeded, run.Status);
+        Assert.Equal("medium", run.Step("classify")!.Outcome);
+        Assert.Equal(["call", "policy", "after-policy"], run.Steps.Where(s => s.Status == WorkflowStepStatus.Skipped).Select(s => s.Id));
+        Assert.Equal("classify = medium", run.Step("call")!.SkipReason);
+        Assert.Equal("mail after []", File.ReadAllText(Path.Combine(Work, "branch.txt")).Trim()); // a skipped step's result is empty
+        Assert.Equal("medium|", File.ReadAllText(Path.Combine(Work, "log.txt")).Trim());
+        Assert.Equal(["call", "policy", "after-policy"], recorder.Skipped);
+
+        // "HIGH" matches "high" (case doesn't matter); the outcome is stored as declared.
+        run = await runner.RunAsync(workflow, Inputs(("score", "90")), new Recorder());
+        Assert.Equal("high", run.Step("classify")!.Outcome);
+        Assert.Equal("mail after [calling]", File.ReadAllLines(Path.Combine(Work, "branch.txt"))[^1]);
+    }
+
+    [Fact]
+    public async Task AnUnknownLastLine_FailsTheStep()
+    {
+        var service = CreateService();
+        var workflow = Define("steps:\n  - id: classify\n    run: echo maybe\n    outcomes: [yes, no]\n  - id: next\n    when: classify is yes\n    run: echo x");
+
+        var run = await new WorkflowRunner(service).RunAsync(workflow, Inputs(), new Recorder());
+
+        Assert.Equal(WorkflowRunStatus.Failed, run.Status);
+        Assert.Equal("the last line of its output was \"maybe\"; it must be one of: yes, no", run.Failure!.Error);
+    }
+
+    [Fact]
+    public async Task Resume_KeepsTheBranchesTaken_AndFromTheDeciderChoosesAgain()
+    {
+        var service = CreateService();
+        var workflow = Define("""
+            steps:
+              - id: decide
+                run: cat decision.txt
+                outcomes: [a, b]
+              - id: on-a
+                when: decide is a
+                run: echo a >> trail.txt
+              - id: on-b
+                when: decide is b
+                run: echo b >> trail.txt
+              - id: gate
+                run: test -f ready
+            """);
+        File.WriteAllText(Path.Combine(Work, "decision.txt"), "a\n");
+        var runner = new WorkflowRunner(service);
+
+        var run = await runner.RunAsync(workflow, Inputs(), new Recorder());
+        Assert.Equal(WorkflowRunStatus.Failed, run.Status);
+
+        // Plain resume: the decision and the skipped branch are kept; nothing runs twice.
+        File.WriteAllText(Path.Combine(Work, "ready"), "");
+        run = await runner.ResumeAsync(run, workflow, fromStep: null, Inputs(), new Recorder());
+        Assert.Equal(WorkflowRunStatus.Succeeded, run.Status);
+        Assert.Equal(["a"], File.ReadAllLines(Path.Combine(Work, "trail.txt")));
+
+        // From the decider, with a different decision: the other branch runs.
+        File.Delete(Path.Combine(Work, "ready"));
+        var second = await runner.RunAsync(workflow, Inputs(), new Recorder());
+        File.WriteAllText(Path.Combine(Work, "decision.txt"), "b\n");
+        File.WriteAllText(Path.Combine(Work, "ready"), "");
+        second = await runner.ResumeAsync(second, workflow, fromStep: "decide", Inputs(), new Recorder());
+        Assert.Equal("b", second.Step("decide")!.Outcome);
+        Assert.Equal(WorkflowStepStatus.Skipped, second.Step("on-a")!.Status);
+        Assert.Equal(["a", "a", "b"], File.ReadAllLines(Path.Combine(Work, "trail.txt")));
+    }
+
+    [Fact]
+    public async Task AnAgentDecides_WithItsSkill_AndMustGiveAValidOutcome()
+    {
+        _server = FakeAgentServer.Start();
+        var service = CreateService();
+        var skill = Path.Combine(Home, ".maxwell", "skills", "Writer", "risk-rules");
+        Directory.CreateDirectory(skill);
+        File.WriteAllText(Path.Combine(skill, "SKILL.md"), "---\nname: risk-rules\ndescription: How to grade risk.\n---\nHIGH means a serious accident in 5 years.\n");
+
+        var workflow = Define("""
+            steps:
+              - id: analyze
+                agent: Writer
+                skill: risk-rules
+                task: "Grade the applicant. DECIDE:medium"
+                outcomes:
+                  high: a serious accident in the last five years
+                  medium: one risk factor
+                  low: nothing relevant
+              - id: phone
+                when: analyze is high
+                run: echo phone > action.txt
+              - id: mail
+                when: analyze is medium
+                run: echo "mail - {{steps.analyze.result}}" > action.txt
+            """);
+
+        var run = await new WorkflowRunner(service).RunAsync(workflow, Inputs(), new Recorder());
+
+        Assert.Equal(WorkflowRunStatus.Succeeded, run.Status);
+        Assert.Equal("medium", run.Step("analyze")!.Outcome);
+        Assert.Equal("mail - Checked against the criteria.", File.ReadAllText(Path.Combine(Work, "action.txt")).Trim());
+
+        // The task carried the skill and the decision with its criteria; the first complete_task (no outcome) was refused.
+        var prompt = Assert.Single(_server!.Prompts, p => p.Contains("Grade the applicant", StringComparison.Ordinal));
+        Assert.Contains("## Skill: risk-rules", prompt);
+        Assert.Contains("HIGH means a serious accident in 5 years.", prompt);
+        Assert.Contains("- medium: one risk factor", prompt);
+        var task = service.Tasks.Load(service.GetProjectId()).Single();
+        Assert.Equal(("medium", WorkItemStatus.Done), (task.Outcome, task.Status));
+    }
+
     private sealed class CountingPrompt : Permissions.IPermissionPrompt
     {
         public int Asked { get; private set; }
@@ -658,6 +896,8 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
     {
         private readonly StringBuilder _output = new();
         public Action? OnStart { get; init; }
+        public List<string> Skipped { get; } = [];
+        public void OnStepSkipped(WorkflowStep step, string reason) => Skipped.Add(step.Id);
         public void OnStepStarted(WorkflowStep step, int attempt, int attempts) => OnStart?.Invoke();
         public List<string> Agents { get; } = [];
         public string Output { get { lock (_output) return _output.ToString(); } }
@@ -763,7 +1003,19 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
                 tool_calls = new[] { new { index = 0, id = $"c{messages.Count}", type = "function", function = new { name, arguments = JsonSerializer.Serialize(arguments) } } },
             }, "tool_calls");
 
-            if (finished)
+            var lastTool = messages.LastOrDefault(m => (string?)m!["role"] == "tool")?["content"]?.ToString() ?? string.Empty;
+            var decision = Regex.Match(prompt, @"DECIDE:(\w+)");
+
+            if (prompt.Contains("## Decision", StringComparison.Ordinal) && toolsDone == 0)
+            {
+                // First, forget the outcome: complete_task must refuse.
+                Call("complete_task", new { taskId, result = "Looked at it." });
+            }
+            else if (prompt.Contains("## Decision", StringComparison.Ordinal) && lastTool.Contains("Not completed", StringComparison.Ordinal))
+            {
+                Call("complete_task", new { taskId, result = "Checked against the criteria.", outcome = decision.Success ? decision.Groups[1].Value : "low" });
+            }
+            else if (finished)
             {
                 Chunk(new { role = "assistant", content = "Done." }, "stop");
             }

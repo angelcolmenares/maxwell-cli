@@ -25,7 +25,8 @@ public sealed class TaskStore(MaxwellPaths paths)
     public WorkItem? Find(string projectId, string taskId) =>
         Load(projectId).FirstOrDefault(t => string.Equals(t.Id, taskId, StringComparison.OrdinalIgnoreCase));
 
-    public WorkItem Create(string projectId, string assignedAgent, string createdBy, string description)
+    /// <param name="outcomes">When set, complete_task must give one of these (see <see cref="WorkItem.Outcomes"/>).</param>
+    public WorkItem Create(string projectId, string assignedAgent, string createdBy, string description, IReadOnlyList<string>? outcomes = null)
     {
         lock (Gate)
         {
@@ -38,6 +39,7 @@ public sealed class TaskStore(MaxwellPaths paths)
                 CreatedBy = createdBy,
                 Status = WorkItemStatus.Pending,
                 CreatedAt = DateTimeOffset.UtcNow,
+                Outcomes = outcomes is { Count: > 0 } ? [.. outcomes] : null,
             };
             items.Add(item);
             SaveCore(projectId, items);

@@ -993,9 +993,61 @@ Fix the cause, then continue with: maxwell-cli workflow resume wf-20261202-14300
 - `library:` + `args:` - a [library](#libraries), each argument one argv entry. Its output is its result.
 - `run:` - a bash command (Git Bash on Windows) in the working directory. Its output is its result.
 
-Optional: `retries:` (0-5 extra attempts) and, for libraries and commands, `timeout_seconds:`
+Optional: `outcomes:`, `when:` and `skill:` (see Branches below), `retries:` (0-5 extra attempts) and, for libraries and commands, `timeout_seconds:`
 (default: the library's, or 600 for commands; at most 3600). Steps also get `MAXWELL_WORKFLOW`,
 `MAXWELL_RUN_ID` and `MAXWELL_STEP` in their environment.
+
+**Branches.** A step can end with a decision, and later steps can depend on it - e.g. an
+application is analyzed, and depending on the risk found Maxwell phones, e-mails, or issues the
+policy:
+
+```yaml
+steps:
+  - id: analyze
+    agent: Analyst
+    skill: risk-rules                      # one of Analyst's skills, loaded into the task
+    task: Analyze @{{inputs.application}} and grade the applicant's accident risk.
+    outcomes:                              # what it can decide (a list, or a map with criteria)
+      high: a serious accident in the last five years, or a high-risk activity
+      medium: one risk factor, no serious history
+      low: nothing relevant
+  - id: call
+    when: analyze is high                  # only for these outcomes; otherwise skipped
+    library: schedule-call.py
+    args: ["{{inputs.phone}}"]
+  - id: mail
+    when: analyze is medium
+    agent: Writer
+    task: Write and send the applicant an e-mail explaining - {{steps.analyze.result}}
+  - id: policy
+    when: analyze is low
+    library: issue-policy.py
+    args: ["{{inputs.application}}"]
+  - id: log                                # no when: always runs
+    run: echo "{{inputs.application}} -> {{steps.analyze.outcome}}" >> decisions.log
+```
+
+- `outcomes:` on an **agent** step: the agent is shown the choices (with their criteria) and must
+  give one with `complete_task` - anything else is refused and it's asked again. On a **library**
+  or **run** step, the last line of the output is the decision (a script that computes a score can
+  decide deterministically). Case doesn't matter; one word each.
+- `when: <step> is <outcome>` - also `is a, b` and `is not c` - runs the step only for those
+  outcomes; otherwise it's **skipped** (`⤼ call skipped (analyze = medium)`), and its result and
+  outcome read as empty. A step depending on a skipped step is skipped too.
+- `{{steps.<id>.outcome}}` is the decision itself; `{{steps.<id>.result}}` is still the agent's
+  explanation (or the command's output).
+- Checked before step 1: `when` names an earlier step that declares `outcomes`, with values from its
+  list (so a typo like `is hihg` stops the run before it starts). `workflow list` also notes an
+  outcome no step handles.
+- `workflow show`, the failure report and `run_workflow`'s result show each decision and why each
+  skipped step was skipped. `resume` keeps the branch taken; `--from <decider>` decides again and
+  takes whichever branch the new decision picks.
+
+**Skills.** `skill:` on an agent step names one of that agent's [skills](#skills)
+(`skills/<Agent>/<skill>/SKILL.md`, in `~/.maxwell` or the project). Its SKILL.md is added to the
+task, so the agent applies it without having to decide to load it, and a missing skill is reported
+before step 1. Reusable know-how - criteria, rules, house style - belongs in a skill rather than in
+every task.
 
 **Passing data.** Files are the main channel between steps. Texts can also use `{{inputs.<name>}}`,
 `{{steps.<id>.result}}` (an earlier step's result), `{{run.id}}` and `{{workflow.name}}`. A

@@ -46,6 +46,15 @@ internal sealed class WorkflowAgentTools(MaxwellSessionService service, ToolActi
                 : "Inputs: " + string.Join("; ", workflow.Inputs.Select(i =>
                     $"{i.Name}{(i.Required ? " (required)" : $" (default: {i.Default})")}{(i.Description is { Length: > 0 } d ? $" - {d}" : string.Empty)}")));
 
+            foreach (var step in workflow.Steps.Where(s => s.Outcomes.Count > 0 || s.When is not null))
+            {
+                builder.AppendLine($"  {step.Id}: " + string.Join("; ", new[]
+                {
+                    step.Outcomes.Count > 0 ? $"decides {string.Join(" / ", step.Outcomes.Select(o => o.Name))}" : null,
+                    step.When is { } w ? $"runs when {w}" : null,
+                }.OfType<string>()));
+            }
+
             var problems = Problems(runner, workflow);
             builder.AppendLine(problems.Count == 0 ? "Status: ready" : $"Status: can't run - {string.Join("; ", problems)}");
             builder.AppendLine();
@@ -165,8 +174,9 @@ internal sealed class WorkflowAgentTools(MaxwellSessionService service, ToolActi
         {
             var detail = step.Status switch
             {
-                WorkflowStepStatus.Succeeded => Shorten(step.Result, 400),
+                WorkflowStepStatus.Succeeded => (step.Outcome is not null ? $"outcome {step.Outcome}. " : string.Empty) + Shorten(step.Result, 400),
                 WorkflowStepStatus.Failed => Shorten(step.Error, 400),
+                WorkflowStepStatus.Skipped => step.SkipReason,
                 _ => null,
             };
             builder.AppendLine($"- {step.Id} ({step.Summary}): {step.Status.ToString().ToLowerInvariant()}" +
@@ -233,13 +243,16 @@ internal sealed class WorkflowAgentTools(MaxwellSessionService service, ToolActi
             var elapsed = $"{_timer.Elapsed.TotalSeconds:0.0}s";
             if (result.Status == WorkflowStepStatus.Succeeded)
             {
-                Report($"✔ {step.Id} ({elapsed})", ToolProgressKind.Success);
+                Report($"✔ {step.Id} ({elapsed})" + (result.Outcome is not null ? $" → {result.Outcome}" : string.Empty), ToolProgressKind.Success);
             }
             else
             {
                 Report($"✘ {step.Id} ({elapsed}): {Shorten((result.Error ?? "failed").Split('\n')[0], 120)}", ToolProgressKind.Failure);
             }
         }
+
+        public void OnStepSkipped(WorkflowStep step, string reason) =>
+            Report($"⤼ [{WorkflowStepPosition.Of(steps, step)}/{steps.Count}] {step.Id} skipped ({reason})");
 
         public void OnDiagnosisStarted(string agentName) => Report($"🔎 {agentName} is diagnosing the failure…");
 

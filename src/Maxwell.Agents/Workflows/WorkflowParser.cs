@@ -41,6 +41,9 @@ public static partial class WorkflowParser
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_-]*$")]
     private static partial Regex IdPattern();
 
+    [GeneratedRegex(@"^\s*([A-Za-z0-9][A-Za-z0-9_-]*)\s+is\s+(not\s+)?(.+?)\s*$")]
+    private static partial Regex WhenPattern();
+
     private static readonly IDeserializer Deserializer = new DeserializerBuilder()
         .WithNamingConvention(UnderscoredNamingConvention.Instance)
         .Build();
@@ -148,6 +151,14 @@ public static partial class WorkflowParser
                 errors.Add($"{label}: timeout_seconds must be positive");
             }
 
+            if (step.Skill is not null && kind != WorkflowStepKind.Agent)
+            {
+                errors.Add($"{label}: skill is only for agent steps (a skill is instructions an agent applies)");
+            }
+
+            var outcomes = ParseOutcomes(step.Outcomes, label, errors);
+            var when = ParseWhen(step.When, label, errors);
+
             steps.Add(new WorkflowStep
             {
                 Id = step.Id,
@@ -159,6 +170,9 @@ public static partial class WorkflowParser
                 Run = step.Run,
                 Retries = step.Retries ?? 0,
                 TimeoutSeconds = step.TimeoutSeconds,
+                Outcomes = outcomes,
+                When = when,
+                Skill = string.IsNullOrWhiteSpace(step.Skill) ? null : step.Skill.Trim(),
             });
         }
 
@@ -204,6 +218,68 @@ public static partial class WorkflowParser
             Permissions = file.Permissions ?? [],
             OnFailure = onFailure,
         }, null);
+    }
+
+    /// <summary>
+    /// <c>outcomes: [high, medium, low]</c>, or with criteria:
+    /// <c>outcomes: { high: "a serious accident before", low: "nothing relevant" }</c>.
+    /// </summary>
+    private static List<WorkflowOutcome> ParseOutcomes(object? value, string label, List<string> errors)
+    {
+        List<WorkflowOutcome> outcomes = value switch
+        {
+            null => [],
+            IEnumerable<object?> list when value is not IDictionary<object, object?> =>
+                list.Select(item => new WorkflowOutcome(item?.ToString()?.Trim() ?? string.Empty, null)).ToList(),
+            IDictionary<object, object?> map =>
+                map.Select(pair => new WorkflowOutcome(pair.Key.ToString()?.Trim() ?? string.Empty,
+                    pair.Value?.ToString()?.Trim() is { Length: > 0 } criterion ? criterion : null)).ToList(),
+            _ => [],
+        };
+
+        if (value is not null and not IEnumerable<object?> and not IDictionary<object, object?>)
+        {
+            errors.Add($"{label}: outcomes is a list ([high, low]) or a map of outcome → when to choose it");
+            return [];
+        }
+
+        if (value is not null && outcomes.Count < 2)
+        {
+            errors.Add($"{label}: outcomes needs at least two choices");
+        }
+
+        foreach (var outcome in outcomes.Where(o => !IdPattern().IsMatch(o.Name)))
+        {
+            errors.Add($"{label}: outcome '{outcome.Name}' - use letters, digits, '-' and '_' (one word)");
+        }
+
+        foreach (var duplicate in outcomes.GroupBy(o => o.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+        {
+            errors.Add($"{label}: outcome '{duplicate.Key}' is listed twice");
+        }
+
+        return outcomes;
+    }
+
+    /// <summary><c>when: analyze is high</c>, <c>analyze is high, medium</c>, <c>analyze is not low</c>.</summary>
+    private static WorkflowCondition? ParseWhen(string? value, string label, List<string> errors)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var match = WhenPattern().Match(value);
+        var values = match.Success
+            ? match.Groups[3].Value.Split(',').Select(v => v.Trim()).ToList()
+            : [];
+        if (!match.Success || values.Any(v => v.Length == 0))
+        {
+            errors.Add($"{label}: when must read \"<step> is <outcome>\" (or \"is a, b\", \"is not c\"), not \"{value.Trim()}\"");
+            return null;
+        }
+
+        return new WorkflowCondition(match.Groups[1].Value, match.Groups[2].Success, values);
     }
 
     /// <summary>"line 7: unknown key 'agnet'" rather than YamlDotNet's type names.</summary>
@@ -255,6 +331,9 @@ public static partial class WorkflowParser
         public string? Run { get; set; }
         public int? Retries { get; set; }
         public int? TimeoutSeconds { get; set; }
+        public object? Outcomes { get; set; }
+        public string? When { get; set; }
+        public string? Skill { get; set; }
     }
 
     private sealed class FailureFile

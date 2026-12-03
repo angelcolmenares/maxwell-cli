@@ -155,6 +155,54 @@ public sealed class WorkflowSmithTests : IDisposable
     }
 
     [Fact]
+    public async Task PreviewWorkflow_ShowsBranchesOutcomesAndSkills()
+    {
+        var skill = Path.Combine(_paths.HomeSkillsDir, "Writer", "risk-rules");
+        Directory.CreateDirectory(skill);
+        File.WriteAllText(Path.Combine(skill, "SKILL.md"), "---\nname: risk-rules\ndescription: Grades risk.\n---\nRules.\n");
+        var smith = Smith(new FakePrompt(PermissionAnswer.Yes));
+        var result = await smith.WriteWorkflow("risk", """
+            inputs:
+              doc: {}
+            steps:
+              - id: analyze
+                agent: Writer
+                skill: risk-rules
+                task: Grade @{{inputs.doc}}.
+                outcomes: { high: a serious accident, low: nothing relevant }
+              - id: call
+                when: analyze is high
+                run: echo "call about {{steps.analyze.outcome}}"
+            """);
+
+        Assert.Contains("Note: no step runs when analyze is low - intended?", result);
+        var preview = smith.PreviewWorkflow("risk", new Dictionary<string, string> { ["doc"] = "a.pdf" });
+        Assert.Contains("   with the skill risk-rules (its SKILL.md is added to the task)", preview);
+        Assert.Contains("   decides: high = a serious accident; low = nothing relevant (given with complete_task)", preview);
+        Assert.Contains("2. call - run - only when analyze is high", preview);
+        Assert.Contains("echo \"call about <outcome of analyze>\"", preview);
+    }
+
+    [Fact]
+    public void CompleteTask_NeedsOneOfTheTasksOutcomes()
+    {
+        var store = new TaskStore(_paths);
+        var task = store.Create("p", "Writer", "me", "Grade it.", ["high", "low"]);
+        var board = new Tools.TaskBoardTool(store, new MaxwellConfigRepository(_paths), "p", "Writer");
+
+        Assert.Contains("needs an outcome, exactly one of: high, low.", board.CompleteTask(task.Id, "done"));
+        Assert.Contains("(not \"medium\")", board.CompleteTask(task.Id, "done", "medium"));
+        Assert.Equal(WorkItemStatus.Pending, store.Find("p", task.Id)!.Status);
+
+        Assert.Equal($"Marked {task.Id} as Done, outcome: high.", board.CompleteTask(task.Id, "A serious accident in 2024.", "HIGH"));
+        Assert.Equal(("high", "A serious accident in 2024."), (store.Find("p", task.Id)!.Outcome, store.Find("p", task.Id)!.Result));
+
+        // Tasks without outcomes are unchanged.
+        var plain = store.Create("p", "Writer", "me", "Do it.");
+        Assert.Equal($"Marked {plain.Id} as Done.", board.CompleteTask(plain.Id, "done", "whatever"));
+    }
+
+    [Fact]
     public async Task ReadAndList_ShowWhatThereIs()
     {
         var smith = Smith(new FakePrompt(PermissionAnswer.Yes));
@@ -192,6 +240,30 @@ public sealed class WorkflowSmithTests : IDisposable
         Assert.Equal(
             ["list_workflows", "list_agents", "list_libraries", "get_library", "read_workflow", "write_workflow", "edit_workflow", "validate_workflow", "preview_workflow"],
             tools.Select(t => t.Name));
+    }
+
+    [Fact]
+    public void SeededInstructions_AreRefreshed_OnlyIfTheUserNeverEditedThem()
+    {
+        var file = Path.Combine(_root, "Smith.md");
+        const string Old = "You are Smith.\nVersion 1.\n";
+        var known = new HashSet<string> { MaxwellBootstrapper.InstructionsHash(Old) };
+
+        File.WriteAllText(file, Old.Replace("\n", "\r\n")); // as written on Windows
+        Assert.True(MaxwellBootstrapper.RefreshSeededInstructions(file, "Version 2.", known));
+        Assert.Equal("Version 2.", File.ReadAllText(file));
+
+        File.WriteAllText(file, Old + "My own rule.\n");
+        Assert.False(MaxwellBootstrapper.RefreshSeededInstructions(file, "Version 2.", known));
+        Assert.EndsWith("My own rule.\n", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void TheCurrentInstructions_AreNotListedAsPrevious()
+    {
+        var current = File.ReadAllText(_paths.GetHomeAgentInstructionsFile(MaxwellBootstrapper.WorkflowSmithAgentName));
+        Assert.Contains("Branches", current);
+        Assert.DoesNotContain(MaxwellBootstrapper.InstructionsHash(current), MaxwellBootstrapper.PreviousWorkflowSmithInstructions);
     }
 
     [Fact]

@@ -128,6 +128,10 @@ public sealed class MaxwellBootstrapper(MaxwellPaths paths)
         {
             File.WriteAllText(workflowSmithInstructionsFile, WorkflowSmithInstructions);
         }
+        else
+        {
+            RefreshSeededInstructions(workflowSmithInstructionsFile, WorkflowSmithInstructions, PreviousWorkflowSmithInstructions);
+        }
 
         // Skills that ship with Maxwell (e.g. web-browser). Optional extras: if the skills folder
         // can't be written, that must not stop the CLI from starting.
@@ -283,6 +287,32 @@ public sealed class MaxwellBootstrapper(MaxwellPaths paths)
         """;
 
     /// <summary>
+    /// SHA-256 (of the text with \n line endings) of each WorkflowSmith.md an earlier version seeded.
+    /// A file that still matches one was never edited by the user, so it's replaced by the current
+    /// instructions; an edited file is left alone.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> PreviousWorkflowSmithInstructions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "c8566c38b53c089ecfaab099a6a0cb9e16f2dc8694a84bb4d5723e6a00d0bf59", // #24: before outcomes / when / skill
+    };
+
+    /// <summary>Replaces a seeded instructions file with <paramref name="current"/> if the user never edited it.</summary>
+    internal static bool RefreshSeededInstructions(string file, string current, IReadOnlySet<string> previousHashes)
+    {
+        var text = File.ReadAllText(file).ReplaceLineEndings("\n");
+        if (text == current.ReplaceLineEndings("\n") || !previousHashes.Contains(InstructionsHash(text)))
+        {
+            return false;
+        }
+
+        File.WriteAllText(file, current);
+        return true;
+    }
+
+    internal static string InstructionsHash(string text) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ReplaceLineEndings("\n")))).ToLowerInvariant();
+
+    /// <summary>
     /// Seeded once into {HomeDirectory}/.maxwell/instructions/WorkflowSmith.md on first run: the workflow
     /// file format, how to split work into agent / library / run steps, the failure handling, and the
     /// write -> validate -> preview loop, with the user approving each write.
@@ -340,8 +370,40 @@ public sealed class MaxwellBootstrapper(MaxwellPaths paths)
           output is the result. Good for checks (test -s file, a grep, a count).
         Optional: retries (0-5) and, for library/run steps, timeout_seconds (default 600 for run).
 
+        Branches - when what happens next depends on a step's finding:
+        - outcomes on the deciding step lists what it can decide, as a list ([alto, moderado, bajo])
+          or a map with the criterion for each (alto: "accidentes graves en 5 años"). An agent step
+          must give one with complete_task (Maxwell shows it the criteria and refuses anything else);
+          a library or run step decides with the LAST LINE of its output.
+        - when on a later step runs it only for some outcomes: "when: analizar is alto",
+          "is alto, moderado", "is not bajo". Otherwise the step is skipped (its result is empty).
+          Steps without when always run - put the common ending there.
+        - {{steps.<id>.outcome}} gives the decision itself, e.g. for a log.
+        One-word outcomes (letters, digits, - and _). Make every outcome lead somewhere, or say why not:
+        validate_workflow notes an outcome no step handles.
+
+            - id: analizar
+              agent: Analista
+              skill: evaluacion-riesgo
+              task: Analiza @{{inputs.documento}} y determina el riesgo de accidente.
+              outcomes: [alto, moderado, bajo]
+            - id: llamar
+              when: analizar is alto
+              library: llamar-telefono.py
+              args: ["{{inputs.telefono}}"]
+            - id: poliza
+              when: analizar is bajo
+              library: expedir-poliza.py
+              args: ["{{inputs.documento}}"]
+
+        Skills: skill on an agent step names one of that agent's skills (list_agents shows the agents;
+        skills live in skills/<Agent>/<skill>/SKILL.md). Its SKILL.md is added to the task, so the
+        agent applies it without having to load it. Put reusable know-how (criteria, rules, house
+        style) in a skill rather than repeating it in every task.
+
         Passing data: files are the main channel. Texts can use {{inputs.<name>}},
-        {{steps.<id>.result}} (only of an EARLIER step), {{run.id}}, {{workflow.name}}; on_failure.notify
+        {{steps.<id>.result}} and {{steps.<id>.outcome}} (only of an EARLIER step), {{run.id}},
+        {{workflow.name}}; on_failure.notify
         can also use {{failure.step}}, {{failure.error}}, {{failure.diagnosis}}, {{failure.report}}.
         In run commands a reference is always one word, quoted or not; but not inside a heredoc with a
         quoted delimiter (<<'EOF').
