@@ -90,3 +90,20 @@ public sealed record WorkflowNotify(string? Library, IReadOnlyList<string> Args,
 
 /// <summary>A workflow file that couldn't be loaded, and why.</summary>
 public sealed record WorkflowProblem(string FullPath, string Reason);
+
+/// <summary>A step's 1-based position in its workflow, for "[2/4]" displays (also right when a resume skips steps).</summary>
+public static class WorkflowStepPosition
+{
+    public static int Of(IReadOnlyList<WorkflowStep> steps, WorkflowStep step)
+    {
+        for (var i = 0; i < steps.Count; i++)
+        {
+            if (ReferenceEquals(steps[i], step) || string.Equals(steps[i].Id, step.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                return i + 1;
+            }
+        }
+
+        return 0;
+    }
+}

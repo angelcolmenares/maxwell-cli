@@ -175,7 +175,7 @@ public sealed class MaxwellSessionService
         _providers.Register("Anthropic", new AnthropicAgentProvider());
 
         _bootstrapper.EnsureHomeStructure(); // plugins live under the Home dir; make sure it exists before scanning it
-        foreach (var (toolName, hints) in TaskBoardSearchHints.All)
+        foreach (var (toolName, hints) in TaskBoardSearchHints.All.Concat(WorkflowSearchHints.All))
         {
             _toolHints[toolName] = hints;
         }
@@ -252,7 +252,13 @@ public sealed class MaxwellSessionService
         // not loaded up front, but reachable through search_tools/call_tool, so the
         // model's context only carries the tools it actually needs.
         var taskBoardTools = AgentToolset.CreateTaskBoardTools(_tasks, _config, project.Id, agentConfig.Name);
-        IReadOnlyList<AITool> discoverableTools = [.. taskBoardTools, .. _pluginTools];
+        var toolActivity = new ToolActivityRelay();
+
+        // Workflows: agents that work on the project can list, launch and resume the user's workflows.
+        IReadOnlyList<AITool> workflowTools = profile == AgentToolProfile.Filesystem
+            ? AgentToolset.CreateWorkflowTools(new Workflows.WorkflowAgentTools(this, toolActivity))
+            : [];
+        IReadOnlyList<AITool> discoverableTools = [.. taskBoardTools, .. workflowTools, .. _pluginTools];
 
         List<AITool> coreTools = [.. builtInTools, .. skillTools];
 
@@ -304,8 +310,8 @@ public sealed class MaxwellSessionService
         // it already has the real SessionId.
         var hookSession = new HookSessionInfo { AgentName = agentName, ProjectId = project.Id, SessionId = string.Empty };
 
-        var toolActivity = new ToolActivityRelay();
         var permissions = PermissionPolicy.Load(_paths, project.Id);
+        permissions.WorkflowOfRun = runId => new Workflows.WorkflowRunStore(_paths.GetWorkflowRunsDir(project.Id)).Load(runId)?.Workflow;
         permissions.AllowAll = AllowAllTools;
         if (ExtraAllowRules is { Count: > 0 } extraRules)
         {

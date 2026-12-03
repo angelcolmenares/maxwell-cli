@@ -220,7 +220,7 @@ internal static class WorkflowConsole
 
         try
         {
-            var observer = new ConsoleWorkflowObserver(workflow.Steps.Count);
+            var observer = new ConsoleWorkflowObserver(workflow.Steps);
             WorkflowRun run;
             try
             {
@@ -400,25 +400,17 @@ internal static class WorkflowConsole
         return line.Length <= max ? line : line[..max] + "…";
     }
 
-    private sealed class ConsoleWorkflowObserver(int stepCount) : IWorkflowObserver
+    private sealed class ConsoleWorkflowObserver(IReadOnlyList<WorkflowStep> steps) : IWorkflowObserver
     {
         private readonly Stopwatch _stepTimer = new();
         private StreamRenderer? _renderer;
-        private int _position;
-        private string? _currentStep;
 
         public void OnStepStarted(WorkflowStep step, int attempt, int attempts)
         {
-            if (_currentStep != step.Id)
-            {
-                _currentStep = step.Id;
-                _position++;
-            }
-
             _stepTimer.Restart();
             Console.WriteLine();
             StreamRenderer.WriteLine(
-                $"▶ [{_position}/{stepCount}] {step.Id} → {Shorten(step.Summary, 100)}" + (attempts > 1 ? $"  (attempt {attempt}/{attempts})" : string.Empty),
+                $"▶ [{WorkflowStepPosition.Of(steps, step)}/{steps.Count}] {step.Id} → {Shorten(step.Summary, 100)}" + (attempts > 1 ? $"  (attempt {attempt}/{attempts})" : string.Empty),
                 ConsoleColor.Yellow);
         }
 

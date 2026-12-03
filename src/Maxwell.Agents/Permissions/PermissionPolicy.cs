@@ -42,7 +42,22 @@ public sealed record PermissionCheck(
 public sealed class PermissionPolicy
 {
     /// <summary>The tools this policy governs; every other tool runs without asking.</summary>
-    public static readonly IReadOnlySet<string> GovernedTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "bash", "write", "edit" };
+    public static readonly IReadOnlySet<string> GovernedTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "bash", "write", "edit", "run_workflow", "resume_workflow",
+    };
+
+    /// <summary>
+    /// The tool name rules use for launching workflows: <c>workflow(sales-report)</c> covers both
+    /// run_workflow and resume_workflow for that workflow; <c>workflow</c> alone, every workflow.
+    /// </summary>
+    public const string WorkflowRuleTool = "workflow";
+
+    public static bool IsWorkflowTool(string tool) =>
+        tool.Equals("run_workflow", StringComparison.OrdinalIgnoreCase) || tool.Equals("resume_workflow", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>For resume_workflow: the workflow a run id belongs to (null when there's no such run).</summary>
+    public Func<string, string?>? WorkflowOfRun { get; set; }
 
     private readonly object _gate = new();
     private readonly List<PermissionRule> _allow = [];
@@ -102,9 +117,42 @@ public sealed class PermissionPolicy
             return new PermissionCheck(PermissionVerdict.Allow, null, string.Empty, []);
         }
 
+        if (IsWorkflowTool(tool))
+        {
+            var name = tool.Equals("run_workflow", StringComparison.OrdinalIgnoreCase)
+                ? Argument(arguments, "name")
+                : WorkflowOfRun?.Invoke(Argument(arguments, "runId"));
+            return EvaluateWorkflow(name);
+        }
+
         return tool.Equals("bash", StringComparison.OrdinalIgnoreCase)
             ? EvaluateBash(Argument(arguments, "command"))
             : EvaluateFile(tool, Argument(arguments, "path"));
+    }
+
+    private PermissionCheck EvaluateWorkflow(string? name)
+    {
+        // No such workflow/run: nothing would run, and the tool says so.
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return new PermissionCheck(PermissionVerdict.Allow, null, string.Empty, []);
+        }
+
+        name = Workflows.WorkflowParser.IsWorkflowFile(name) ? Path.GetFileNameWithoutExtension(name) : name.Trim();
+        lock (_gate)
+        {
+            if (_deny.FirstOrDefault(r => r.Matches(WorkflowRuleTool, name)) is { } rule)
+            {
+                return new PermissionCheck(PermissionVerdict.Deny, $"denied by the rule {rule.Text}", name, []);
+            }
+
+            if (AllowAll || _allow.Any(r => r.Matches(WorkflowRuleTool, name)))
+            {
+                return new PermissionCheck(PermissionVerdict.Allow, null, name, []);
+            }
+        }
+
+        return new PermissionCheck(PermissionVerdict.Ask, null, name, [$"{WorkflowRuleTool}({name})"]);
     }
 
     private PermissionCheck EvaluateBash(string command)

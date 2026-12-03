@@ -14,6 +14,10 @@ namespace Maxwell.Cli;
 ///
 ///   ⚠ edit wants to change src/Program.cs (−1 +3 lines)
 ///     [y] yes  [a] all edits this session  [n] no  [d] diff  ›
+///
+///   ⚠ run_workflow wants to run the workflow sales-report
+///       file = data/q3.csv
+///     [y] yes  [a] always: workflow(sales-report)  [n] no  ›
 /// </code>
 ///
 /// Without an interactive console it answers no (the call is refused and the model told why).
@@ -45,7 +49,12 @@ internal sealed class ConsolePermissionPrompt(StreamRenderer renderer) : IPermis
         string? always;
         string? preview = null;
 
-        if (isBash)
+        if (PermissionPolicy.IsWorkflowTool(request.Tool))
+        {
+            DescribeWorkflow(request);
+            always = request.SuggestedRules.Count > 0 && request.OfferAlways ? $"always: {string.Join(", ", request.SuggestedRules)}" : null;
+        }
+        else if (isBash)
         {
             StreamRenderer.WriteLine("  ⚠ bash wants to run:", ConsoleColor.Yellow);
             foreach (var line in request.Subject.ReplaceLineEndings("\n").Split('\n'))
@@ -93,6 +102,36 @@ internal sealed class ConsolePermissionPrompt(StreamRenderer renderer) : IPermis
                     break;
             }
         }
+    }
+
+    /// <summary>What the workflow call would start: which workflow, the inputs, and for a resume the run and step.</summary>
+    private static void DescribeWorkflow(PermissionRequest request)
+    {
+        string Arg(string name) => request.Arguments.TryGetValue(name, out var v) ? ToolCallFormatting.ToText(v) : string.Empty;
+
+        if (request.Tool == "resume_workflow")
+        {
+            var from = Arg("fromStep");
+            StreamRenderer.WriteLine(
+                $"  ⚠ resume_workflow wants to resume {Arg("runId")} of the workflow {request.Subject}" +
+                (from.Length > 0 ? $", from step {from}" : string.Empty),
+                ConsoleColor.Yellow);
+        }
+        else
+        {
+            StreamRenderer.WriteLine($"  ⚠ run_workflow wants to run the workflow {request.Subject}", ConsoleColor.Yellow);
+        }
+
+        // inputs arrive as a JSON object (JsonElement) from the model.
+        if (request.Arguments.TryGetValue("inputs", out var inputs) && inputs is System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Object } json)
+        {
+            foreach (var input in json.EnumerateObject())
+            {
+                StreamRenderer.WriteLine($"      {input.Name} = {ToolCallFormatting.ToText(input.Value)}", null);
+            }
+        }
+
+        StreamRenderer.WriteLine("    (its steps run unattended: only what your rules and the workflow's permissions allow)", ConsoleColor.DarkGray);
     }
 
     /// <summary>"change src/a.cs (−1 +3 lines)" / "create notes.md (12 lines)" / "overwrite x.json (40 lines, was 38)", plus the preview text.</summary>

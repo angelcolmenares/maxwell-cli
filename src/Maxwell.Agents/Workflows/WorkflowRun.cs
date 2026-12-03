@@ -116,7 +116,14 @@ public sealed class WorkflowRunStore(string directory)
 
     public WorkflowRun? Load(string runId)
     {
-        var file = GetRunFile(runId.Trim());
+        // Ids come from models and command lines: only wf-<letters, digits, '-'> is a run, never a path.
+        runId = runId.Trim();
+        if (!runId.StartsWith("wf-", StringComparison.Ordinal) || !runId.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+        {
+            return null;
+        }
+
+        var file = GetRunFile(runId);
         return File.Exists(file) ? JsonSerializer.Deserialize<WorkflowRun>(File.ReadAllText(file), Json) : null;
     }
 

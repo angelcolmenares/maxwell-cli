@@ -39,6 +39,48 @@ public class LexicalToolSearchStrategyTests
             .ToList();
     }
 
+    // The task board plus the workflow tools: what an agent with the Filesystem profile searches.
+    private static readonly IReadOnlyList<ToolSearchDocument> WithWorkflows = [.. TaskBoard, .. BuildWorkflowDocuments()];
+
+    private static IEnumerable<ToolSearchDocument> BuildWorkflowDocuments()
+    {
+        var methods = new Dictionary<string, string>
+        {
+            ["list_workflows"] = nameof(Workflows.WorkflowAgentTools.ListWorkflows),
+            ["run_workflow"] = nameof(Workflows.WorkflowAgentTools.RunWorkflow),
+            ["resume_workflow"] = nameof(Workflows.WorkflowAgentTools.ResumeWorkflow),
+        };
+
+        return methods.Select(pair => new ToolSearchDocument(
+            pair.Key,
+            typeof(Workflows.WorkflowAgentTools).GetMethod(pair.Value)!.GetCustomAttribute<DescriptionAttribute>()!.Description,
+            WorkflowSearchHints.All[pair.Key].Keywords,
+            WorkflowSearchHints.All[pair.Key].Phrases));
+    }
+
+    [Theory]
+    [InlineData("run a workflow", "run_workflow")]
+    [InlineData("run the sales-report workflow", "run_workflow")]
+    [InlineData("execute the report pipeline", "run_workflow")]
+    [InlineData("which workflows are available", "list_workflows")]
+    [InlineData("list workflows", "list_workflows")]
+    [InlineData("resume the failed workflow", "resume_workflow")]
+    [InlineData("continue a workflow run after the fix", "resume_workflow")]
+    // The task board still wins its own queries with the workflow tools around.
+    [InlineData("delegate a job", "create_task")]
+    [InlineData("create a task for the Excel agent", "create_task")]
+    [InlineData("tasks I created", "list_tasks")]
+    [InlineData("mark it done", "complete_task")]
+    [InlineData("start working on a task", "claim_task")]
+    [InlineData("I cannot do this, give up", "fail_task")]
+    public void Finds_the_right_tool_with_workflows_around(string query, string expectedTop)
+    {
+        var hits = Strategy.Search(query, WithWorkflows, maxResults: 5);
+
+        Assert.NotEmpty(hits);
+        Assert.Equal(expectedTop, hits[0].Name);
+    }
+
     private static List<string> Names(IEnumerable<ToolSearchHit> hits) => hits.Select(h => h.Name).ToList();
 
     [Theory]

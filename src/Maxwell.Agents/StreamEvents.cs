@@ -60,6 +60,19 @@ public sealed record ToolCallCompleted(
     string? ResultPreview,
     string? Error) : StreamEvent;
 
+public enum ToolProgressKind
+{
+    Info,
+    Success,
+    Failure,
+}
+
+/// <summary>
+/// A long-running tool reporting what it's doing while it runs - run_workflow's steps starting and
+/// finishing. Shown as lines under the tool's running line; the tool's own result still comes last.
+/// </summary>
+public sealed record ToolProgress(string ToolName, string Message, ToolProgressKind Kind = ToolProgressKind.Info) : StreamEvent;
+
 /// <summary>
 /// Maxwell is compacting the conversation (summarizing older turns, trimming old tool output) - before a
 /// message when the context was nearly full (<paramref name="Automatic"/>), or because of <c>/compact</c>.

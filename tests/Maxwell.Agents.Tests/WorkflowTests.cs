@@ -110,7 +110,8 @@ public sealed class WorkflowDefinitionTests
         var (command, environment) = WorkflowTemplate.RenderForShell(
             "echo {{inputs.x}} \"q: {{inputs.x}}\" {{inputs.y}}", r => r == "inputs.x" ? "$(rm -rf /)" : "b");
 
-        Assert.Equal("echo \"${MAXWELL_VALUE_1}\" \"q: \"${MAXWELL_VALUE_1}\"\" \"${MAXWELL_VALUE_2}\"", command);
+        // Unquoted: quoted for you. Inside the author's double quotes: bare, so it doesn't close them.
+        Assert.Equal("echo \"${MAXWELL_VALUE_1}\" \"q: ${MAXWELL_VALUE_1}\" \"${MAXWELL_VALUE_2}\"", command);
         Assert.Equal("$(rm -rf /)", environment["MAXWELL_VALUE_1"]);
         Assert.Equal("b", environment["MAXWELL_VALUE_2"]);
     }
@@ -161,6 +162,117 @@ public sealed class WorkflowDefinitionTests
         finally
         {
             Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // Spaces, a glob, quotes, and command substitution: all of it must arrive as one plain word.
+    private const string NastyValue = "C:/my docs/*.pdf \"q\" it's $(touch maxwell-pwned) `touch maxwell-pwned`";
+
+    [Theory]
+    [InlineData("printf '[%s]\\n' {{x}}", "[V]")]
+    [InlineData("printf '[%s]\\n' \"{{x}}\"", "[V]")]
+    [InlineData("printf '[%s]\\n' \"report: {{x}}\"", "[report: V]")]
+    [InlineData("printf '[%s]\\n' \"{{x}} | {{x}}\"", "[V | V]")]
+    [InlineData("printf '[%s]\\n' --out=\"{{x}}\"", "[--out=V]")]
+    [InlineData("printf '[%s]\\n' --out={{x}}", "[--out=V]")]
+    [InlineData("printf '[%s]\\n' '{{x}}'", "[V]")]
+    [InlineData("printf '[%s]\\n' 'pre {{x}} post'", "[pre V post]")]
+    [InlineData("printf '[%s]\\n' $'tab\\t{{x}}'", "[tab\tV]")]
+    [InlineData("printf '[%s]\\n' \"\\\"{{x}}\\\"\"", "[\"V\"]")]
+    [InlineData("printf '[%s]\\n' \"$(printf '%s' \"{{x}}\")\"", "[V]")]
+    [InlineData("printf '[%s]\\n' \"$(printf '%s' {{x}})\"", "[V]")]
+    [InlineData("# don't be fooled by this quote\nprintf '[%s]\\n' \"{{x}}\"", "[V]")]
+    [InlineData("cat <<EOF\nline: {{x}}\nEOF", "line: V")]
+    [InlineData("cat <<-EOF\n\tline: \"{{x}}\"\n\tEOF\nprintf '[%s]\\n' '{{x}}'", "line: \"V\"\n[V]")]
+    public void InARun_AReferenceIsOneWord_QuotedOrNot(string template, string expected)
+    {
+        var (command, environment) = WorkflowTemplate.RenderForShell(template, _ => NastyValue);
+        var output = RunBash(command, environment);
+
+        Assert.Equal(expected.Replace("V", NastyValue), output);
+    }
+
+    [Fact]
+    public void InAQuotedHeredoc_AReferenceCantWork_AndTheValidatorSaysSo()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "maxwell-wfq-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var workflow = Parse("""
+            inputs:
+              out: { default: out/report.md }
+            steps:
+              - id: quoted
+                run: test -s "{{inputs.out}}"
+              - id: single
+                run: printf %s '{{inputs.out}}'
+              - id: heredoc
+                run: |
+                  cat <<EOF
+                  {{inputs.out}}
+                  EOF
+              - id: frozen
+                run: |
+                  cat <<'EOF'
+                  {{inputs.out}}
+                  EOF
+            on_failure:
+              notify:
+                run: |
+                  cat > alert.txt <<"END"
+                  {{failure.step}}
+                  END
+            """);
+
+        try
+        {
+            var problems = WorkflowValidator.Validate(workflow, [], LibraryCatalog.Load(root, root),
+                new LibraryTrustStore(Path.Combine(root, "trusted.json")));
+
+            Assert.Equal(
+            [
+                "step 'frozen': {{inputs.out}} is in a heredoc with a quoted delimiter (<<'EOF'), where bash expands nothing - use an unquoted delimiter (<<EOF) there",
+                "on_failure.notify: {{failure.step}} is in a heredoc with a quoted delimiter (<<'EOF'), where bash expands nothing - use an unquoted delimiter (<<EOF) there",
+            ], problems);
+            Assert.Throws<WorkflowTemplateException>(() => WorkflowTemplate.RenderForShell(workflow.Steps[3].Run!, _ => "x"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static string RunBash(string command, IReadOnlyDictionary<string, string> environment)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "maxwell-sh-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "a.pdf"), ""); // something for a stray glob to match
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(Tools.ShellLocator.Bash)
+            {
+                WorkingDirectory = directory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add(command);
+            foreach (var (name, value) in environment)
+            {
+                start.Environment[name] = value;
+            }
+
+            using var process = System.Diagnostics.Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEnd();
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+
+            Assert.True(process.ExitCode == 0, $"bash failed ({process.ExitCode}): {error}\n{command}");
+            Assert.False(File.Exists(Path.Combine(directory, "maxwell-pwned")), "a value ran as a command");
+            return output.ReplaceLineEndings("\n").TrimEnd('\n');
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
         }
     }
 
@@ -257,7 +369,7 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
                 run: touch never.txt
             on_failure:
               notify:
-                run: echo "{{failure.step}}|{{failure.error}}|{{failure.report}}|$MAXWELL_RUN_ID" > alert.txt
+                run: 'echo "$MAXWELL_FAILED_STEP|$MAXWELL_FAILURE_REPORT|$MAXWELL_RUN_ID" > alert.txt'
             """);
 
         var recorder = new Recorder();
@@ -419,6 +531,119 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
         Assert.Equal(["Writer", "Writer", "Supervisor"], recorder.Agents);
     }
 
+    [Fact]
+    public async Task AStep_CantStartAnotherWorkflow()
+    {
+        var service = CreateService();
+        var outer = Define("steps:\n  - id: a\n    run: echo outer", name: "outer");
+        var inner = Define("steps:\n  - id: b\n    run: touch inner.txt", name: "inner");
+        var runner = new WorkflowRunner(service);
+
+        WorkflowNotRunnableException? nested = null;
+        var observer = new Recorder
+        {
+            // Runs inside the outer run's flow, like an agent step's tool call would.
+            OnStart = () => nested = Assert.ThrowsAsync<WorkflowNotRunnableException>(() => runner.RunAsync(inner, Inputs(), new Recorder())).GetAwaiter().GetResult(),
+        };
+
+        Assert.False(WorkflowRunner.IsInsideWorkflow);
+        var run = await runner.RunAsync(outer, Inputs(), observer);
+
+        Assert.Equal(WorkflowRunStatus.Succeeded, run.Status);
+        Assert.Contains("a workflow step can't start another workflow", nested!.Problems.Single());
+        Assert.False(File.Exists(Path.Combine(Work, "inner.txt")));
+        Assert.False(WorkflowRunner.IsInsideWorkflow);
+    }
+
+    [Fact]
+    public async Task AgentSteps_RunUnattended_EvenWhenSomeoneCouldBeAsked()
+    {
+        _server = FakeAgentServer.Start();
+        var service = CreateService();
+        var prompt = new CountingPrompt();
+        service.PermissionPrompt = prompt;
+
+        // No permissions: in the workflow, so the agent's write isn't allowed - and nobody is asked.
+        var workflow = Define("steps:\n  - id: write\n    agent: Writer\n    task: \"WRITE:out/report.md Write it.\"");
+        var run = await new WorkflowRunner(service).RunAsync(workflow, Inputs(), new Recorder());
+
+        Assert.Equal(WorkflowRunStatus.Succeeded, run.Status); // the fake agent completes anyway
+        Assert.False(File.Exists(Path.Combine(Work, "out", "report.md")));
+        Assert.Equal(0, prompt.Asked);
+        Assert.Same(prompt, service.PermissionPrompt); // restored after the run
+    }
+
+    [Fact]
+    public async Task TheAgentTools_ListRunAndResume_WithProgress()
+    {
+        var service = CreateService();
+        Define("description: Two steps\ninputs:\n  name: {}\nsteps:\n  - id: hello\n    run: echo \"hi {{inputs.name}}\"\n  - id: gate\n    run: test -f ready", name: "greet");
+        var events = System.Threading.Channels.Channel.CreateUnbounded<StreamEvent>();
+        var relay = new Tools.ToolActivityRelay();
+        relay.Attach(events.Writer);
+        var tools = new WorkflowAgentTools(service, relay);
+
+        var list = tools.ListWorkflows();
+        Assert.Contains("## greet", list);
+        Assert.Contains("Inputs: name (required)", list);
+        Assert.Contains("Status: ready", list);
+
+        var missing = await tools.RunWorkflow("greet");
+        Assert.Contains("missing input 'name'", missing);
+
+        var failed = await tools.RunWorkflow("greet", new Dictionary<string, string> { ["name"] = "Ana" });
+        Assert.StartsWith("Workflow greet: FAILED at step gate", failed);
+        Assert.Contains("- hello (run: echo \"hi {{inputs.name}}\"): succeeded - hi Ana", failed);
+        var runId = new WorkflowRunner(service).Runs.List().Single().RunId;
+        Assert.Contains($"resume_workflow(runId: \"{runId}\")", failed);
+
+        File.WriteAllText(Path.Combine(Work, "ready"), "");
+        var resumed = await tools.ResumeWorkflow(runId);
+        Assert.StartsWith($"Workflow greet: SUCCEEDED (run {runId})", resumed);
+
+        Assert.Contains("There's no workflow run", await tools.ResumeWorkflow("../../etc/passwd"));
+        Assert.Contains("No workflow named 'nope'", await tools.RunWorkflow("nope"));
+
+        relay.Detach();
+        events.Writer.Complete();
+        var progress = new List<string>();
+        await foreach (var e in events.Reader.ReadAllAsync())
+        {
+            progress.Add(((ToolProgress)e).Message);
+        }
+
+        Assert.Equal("▶ [1/2] hello → run: echo \"hi {{inputs.name}}\"", progress[0]);
+        Assert.StartsWith("✘ gate", progress[3]);
+        Assert.Equal("▶ [2/2] gate → run: test -f ready", progress[4]); // the resume skipped step 1, still "2/2"
+    }
+
+    [Fact]
+    public async Task TheAgentTools_NeverApproveAProjectWorkflow()
+    {
+        var service = CreateService();
+        Define("steps:\n  - id: a\n    run: touch ran.txt", name: "proj", project: true);
+        var tools = new WorkflowAgentTools(service, new Tools.ToolActivityRelay());
+
+        Assert.Contains("the user hasn't approved this project workflow", tools.ListWorkflows());
+        var result = await tools.RunWorkflow("proj");
+
+        Assert.Contains("isn't approved yet", result);
+        Assert.Contains("Only the user can approve a workflow", result);
+        Assert.False(File.Exists(Path.Combine(Work, "ran.txt")));
+        Assert.Equal(LibraryTrustStore.Status.Unknown, new WorkflowRunner(service).TrustStatus(new WorkflowRunner(service).LoadWorkflows().Find("proj", out _)!));
+    }
+
+    private sealed class CountingPrompt : Permissions.IPermissionPrompt
+    {
+        public int Asked { get; private set; }
+
+        public Task<Permissions.PermissionAnswer> AskAsync(Permissions.PermissionRequest request, CancellationToken cancellationToken)
+        {
+            Asked++;
+            return Task.FromResult(Permissions.PermissionAnswer.Yes);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_server is not null)
@@ -432,6 +657,8 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
     private sealed class Recorder : IWorkflowObserver
     {
         private readonly StringBuilder _output = new();
+        public Action? OnStart { get; init; }
+        public void OnStepStarted(WorkflowStep step, int attempt, int attempts) => OnStart?.Invoke();
         public List<string> Agents { get; } = [];
         public string Output { get { lock (_output) return _output.ToString(); } }
         public void OnOutput(string line, bool isError) { lock (_output) _output.AppendLine(line); }

@@ -5,10 +5,10 @@ using Microsoft.Extensions.AI;
 namespace Maxwell.Agents.Permissions;
 
 /// <summary>What the user is asked about a tool call the rules don't settle.</summary>
-/// <param name="Tool">bash, write or edit.</param>
-/// <param name="Subject">The command, or the file path (relative when inside the project).</param>
+/// <param name="Tool">bash, write, edit, run_workflow or resume_workflow.</param>
+/// <param name="Subject">The command, the file path (relative when inside the project), or the workflow's name.</param>
 /// <param name="Arguments">The call's arguments (for previews: the content to write, the text an edit replaces).</param>
-/// <param name="SuggestedRules">For bash: the allow rules "[a] always" would save.</param>
+/// <param name="SuggestedRules">For bash and workflows: the allow rules "[a] always" would save.</param>
 /// <param name="OutsideProject">For write/edit: the file is outside the working directory ("[a]" doesn't apply then).</param>
 /// <param name="OfferAlways">False when only yes/no makes sense - e.g. LibrarySmith writing a script other agents will run.</param>
 public sealed record PermissionRequest(
@@ -75,7 +75,9 @@ internal sealed class PermissionedAIFunction(AIFunction inner, PermissionPolicy 
                     check.Subject,
                     args,
                     check.SuggestedRules,
-                    OutsideProject: !inner.Name.Equals("bash", StringComparison.OrdinalIgnoreCase) && Path.IsPathRooted(check.Subject));
+                    OutsideProject: !inner.Name.Equals("bash", StringComparison.OrdinalIgnoreCase) &&
+                                    !PermissionPolicy.IsWorkflowTool(inner.Name) &&
+                                    Path.IsPathRooted(check.Subject));
 
                 var answer = await ask.AskAsync(request, cancellationToken);
                 switch (answer)
@@ -83,7 +85,8 @@ internal sealed class PermissionedAIFunction(AIFunction inner, PermissionPolicy 
                     case PermissionAnswer.No:
                         return $"{ToolCallFormatting.BlockedPrefix} the user said no. Don't retry it; ask them, or do the task another way.";
 
-                    case PermissionAnswer.Always when inner.Name.Equals("bash", StringComparison.OrdinalIgnoreCase):
+                    case PermissionAnswer.Always when inner.Name.Equals("bash", StringComparison.OrdinalIgnoreCase) ||
+                                                      PermissionPolicy.IsWorkflowTool(inner.Name):
                         policy.AddAllowRules(check.SuggestedRules);
                         break;
 

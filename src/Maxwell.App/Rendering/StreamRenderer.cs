@@ -95,6 +95,21 @@ internal sealed class StreamRenderer(string agentName)
                 OnToolCompleted(completed);
                 break;
 
+            case ToolProgress progress:
+                // Printed above the running tool's spinner line, which keeps going below it.
+                Interrupt(() =>
+                {
+                    EnsureLineStart();
+                    WriteLine($"    │ {progress.Message}", progress.Kind switch
+                    {
+                        ToolProgressKind.Success => ConsoleColor.Green,
+                        ToolProgressKind.Failure => ConsoleColor.Red,
+                        _ => ConsoleColor.DarkGray,
+                    });
+                    return 0;
+                });
+                break;
+
             case ContextCompacting compacting:
                 StartActivity(CompactionActivity, elapsed =>
                     $"{(compacting.Automatic ? "context nearly full - compacting" : "compacting context")}…{ElapsedSuffix(elapsed)}");

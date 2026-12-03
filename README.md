@@ -521,13 +521,14 @@ rules don't allow, the chat asks:
 
 **Rules** are `tool` or `tool(pattern)`. For bash the pattern is matched against each command
 (`*` = anything); for write/edit against the file path relative to the project (`*` = within a
-folder, `**` = across folders). **Deny always wins.**
+folder, `**` = across folders); `workflow(name)` lets agents launch (and resume) that
+[workflow](#agents-launching-workflows) - `workflow` alone, any of them. **Deny always wins.**
 
 ```jsonc
 // ~/.maxwell/permissions.json - yours, every project
 {
-  "allow": ["bash(dotnet test*)", "bash(npm run *)", "edit(src/**)", "write(docs/**)"],
-  "deny":  ["bash(git push*)", "bash(rm -rf /*)", "edit(**/*.lock)"]
+  "allow": ["bash(dotnet test*)", "bash(npm run *)", "edit(src/**)", "write(docs/**)", "workflow(sales-report)"],
+  "deny":  ["bash(git push*)", "bash(rm -rf /*)", "edit(**/*.lock)", "workflow(deploy-*)"]
 }
 ```
 
@@ -999,13 +1000,20 @@ Optional: `retries:` (0-5 extra attempts) and, for libraries and commands, `time
 `{{steps.<id>.result}}` (an earlier step's result), `{{run.id}}` and `{{workflow.name}}`. A
 reference that doesn't resolve is an error, never an empty string. In `run:` commands values are
 passed as shell variables, not pasted into the command, so a file name or an agent's result with
-quotes, spaces or `$(...)` in it is data and can't change the command. YAML tip: a value with `: `
-in it, or one that starts with `{{`, needs quotes - or write it as a block (`run: |` and the command
-on the next lines).
+quotes, spaces or `$(...)` in it is data and can't change the command.
+
+**Quoting in `run:`.** Quote a reference or don't - both are right. Maxwell writes each value to
+fit where it sits, so it always arrives as exactly one word, never split at spaces or expanded as a
+glob: `test -s {{inputs.out}}`, `test -s "{{inputs.out}}"`, `echo "report: {{inputs.out}}"`,
+`'{{inputs.out}}'` and a heredoc body (`cat <<EOF`) all get the value as written. The one place it
+can't work is a heredoc with a quoted delimiter (`<<'EOF'`), where bash expands nothing;
+`workflow list` reports that. In YAML, a value with `: ` in it, or one that starts with `{{`, needs
+quotes - or write it as a block (`run: |` and the command on the next lines).
 
 **Checked before step 1:** agents exist in `agents.json`, libraries exist (and project ones are
 approved), every `{{...}}` refers to something available at that point, permission rules parse,
-and required inputs were given. `maxwell-cli workflow list` shows the same problems.
+no `run:` reference sits in a quoted heredoc, and required inputs were given. `maxwell-cli workflow list` shows
+the same problems.
 
 **When a step fails** (after its retries) the run stops, and:
 
@@ -1042,6 +1050,38 @@ is told why.
 **Commands.** `maxwell-cli workflow list` · `trust <name>` · `run <name> [-i name=value]... [--allow-all]`
 · `resume <run-id> [--from <step>] [-i ...] [--allow-all]` · `runs` (newest first) · `show <run-id>`
 (each step's status, result or error, and agent sessions - open one with `maxwell-cli --session <id>`).
+
+### Agents launching workflows
+
+Agents with the default tool profile can find three tools through `search_tools`:
+`list_workflows` (names, inputs, whether each can run), `run_workflow(name, inputs)` and
+`resume_workflow(runId, fromStep?)`. So "run the sales report for q3.csv" in a chat - or a task
+for an agent in `maxwell-cli work` - can start a workflow:
+
+```
+you> run the sales report with data/q3.csv
+  ⚠ run_workflow wants to run the workflow sales-report
+      file = data/q3.csv
+    (its steps run unattended: only what your rules and the workflow's permissions allow)
+    [y] yes  [a] always: workflow(sales-report)  [n] no  › y
+    │ ▶ [1/4] clean → library clean-sales.py
+    │ ✔ clean (0.4s)
+    │ ▶ [2/4] charts → agent ChartMaker
+    ...
+  ✓ run_workflow  sales-report  1m 12s
+```
+
+- **Permission.** Launching is governed like `bash`: the chat asks, **[a]** saves
+  `workflow(<name>)`, and `work` needs that rule (or `--allow-all`). Deny rules
+  (`workflow(deploy-*)`) always win.
+- **Approval stays yours.** An agent can only start workflows you approved; for one that isn't
+  (or changed), it's told to ask you to run `maxwell-cli workflow trust <name>`.
+- **Unattended, wherever it starts.** The steps run exactly as with `maxwell-cli workflow run`:
+  nothing asks in the middle of a run, also in a chat.
+- **One level.** A workflow's agent step can't start another workflow; make it a step instead.
+- **The result** lists each step's outcome; after a failure, the error, the diagnosis, the report
+  and the run id - which the agent (or you, with `maxwell-cli workflow resume`) uses once the cause
+  is fixed. Esc stops the run cleanly and it stays resumable.
 
 ## Tool discovery
 
