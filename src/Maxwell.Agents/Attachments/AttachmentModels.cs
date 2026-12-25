@@ -66,6 +66,9 @@ public sealed class LoadedAttachment
 
     public const string BuiltInConverter = "maxwell";
 
+    /// <summary>For an image shrunk to the agent's <c>maxImagePixels</c>: the dimensions before and after; else null.</summary>
+    public ImageResize? Resized { get; init; }
+
     /// <summary>Lightweight description for the transcript and the CLI (no bytes, no text).</summary>
     public AttachmentInfo ToInfo() => new()
     {
@@ -77,6 +80,7 @@ public sealed class LoadedAttachment
         Truncated = Truncated,
         Error = Error,
         Converter = Converter,
+        Resized = Resized,
     };
 }
 
@@ -88,6 +92,12 @@ public sealed class AttachmentOptions
 
     /// <summary>Largest image sent to the model. Bigger images fail instead of blowing up the request.</summary>
     public long MaxImageBytes { get; init; } = 20 * 1024 * 1024;
+
+    /// <summary>
+    /// Images with more pixels are shrunk to this many before they're sent (agents.json <c>maxImagePixels</c>);
+    /// null = sent as they are.
+    /// </summary>
+    public long? MaxImagePixels { get; init; }
 
     /// <summary>Largest input file read as text or converted.</summary>
     public long MaxFileBytes { get; init; } = 50 * 1024 * 1024;
@@ -138,4 +148,10 @@ public sealed class AttachmentInfo
 
     public bool Truncated { get; set; }
     public string? Error { get; set; }
+
+    /// <summary>Set when the image was shrunk before it was sent (agents.json <c>maxImagePixels</c>).</summary>
+    public ImageResize? Resized { get; set; }
 }
+
+/// <summary>An image shrunk before it was sent: its dimensions before and after, and the bytes sent.</summary>
+public sealed record ImageResize(int OriginalWidth, int OriginalHeight, int Width, int Height, long SentBytes);

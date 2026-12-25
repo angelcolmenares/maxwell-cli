@@ -35,6 +35,7 @@
          feed, remove this reference and the code in SkillLoader.cs - skills are an
          additive, best-effort feature and are not required for the CLI to work. -->
     <PackageReference Include="AgentSkillsDotNet" Version="*" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="4.1.4" />
     <PackageReference Include="YamlDotNet" Version="18.1.0" />
   </ItemGroup>
 
