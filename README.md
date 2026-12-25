@@ -34,7 +34,7 @@ maxwell/
 - [The context window](#the-context-window) (`/context`, `/compact`, automatic compaction)
 - [Sessions and agents in the chat](#sessions-and-agents-in-the-chat) (`/sessions`, `/new`, `/switch`, `/fork`, `/agent`)
 - [Prompts from the command line and scripts](#prompts-from-the-command-line-and-scripts) (`-p`, `-f`, `-t`)
-- [Attaching files with `@`](#attaching-files-with-)
+- [Attaching files with `@`](#attaching-files-with-) (and `@@path` references)
 - [Libraries](#libraries) (runnable scripts agents can discover and use), [LibrarySmith](#librarysmith)
 - [Tasks and `maxwell-cli work`](#tasks-and-maxwell-cli-work)
 - [Workflows](#workflows) (steps Maxwell runs in order, stopping, diagnosing and alerting on failure), [WorkflowSmith](#workflowsmith)
@@ -793,6 +793,30 @@ switch to the `@"..."` form on their own. Hidden entries (`.git`, `.maxwell`, ..
 show once you type the leading dot. Matching is smart-case: names that start with exactly
 what you typed win (`@Read` offers `Readme.md`, not `README.md`), and only if nothing
 matches exactly does it ignore case (`@readme` → `README.md`).
+
+**`@@path` - a path, not the contents.** When the agent should *act on* files rather than read
+them - send them, zip them, move them - reference them with `@@`:
+
+```
+you> send every image in @@/home/ignacio/greatest-ever-project/ to ignacio@mail.com
+  [path] /home/ignacio/greatest-ever-project/ (folder - the agent gets the path, not the contents)
+you> convert @@data/raw.csv to Excel and save it as @@out/report.xlsx
+  [path] /home/ignacio/project/data/raw.csv (file - the agent gets the path, not the contents)
+  [path] /home/ignacio/project/out/report.xlsx (doesn't exist yet - the agent gets the path, not the contents)
+```
+
+Nothing is read or attached; the model gets each `@@path` as an absolute path (relative ones
+resolve against the working directory, `~` to your home; quoted when it has spaces) and uses its
+tools, skills or [libraries](#libraries) on it. A path that doesn't exist yet is fine - it may be
+an output. The transcript keeps what you typed. Tab completes after `@@` exactly as after `@`, and
+`@@` works in task descriptions and workflow tasks too. (An e-mail address like `ignacio@mail.com`
+is never a reference: `@`/`@@` must start a word.)
+
+**Bare paths complete too.** A word that is unmistakably a path - `/home/...`, `~/...`, `./...`,
+`../...`, `C:\...`, `C:/...`, `\\server\...` - completes with Tab without any prefix, and is
+sent as typed (no attachment, no rewriting); names with spaces switch to `"..."`. A first word
+starting with `/` is a [chat command](#sessions-and-agents-in-the-chat) when one matches
+(`/se` → `/sessions`), a path otherwise.
 
 The prompt line also supports history (Up/Down), Left/Right, Home/End (or Ctrl+A/E),
 Ctrl+Left/Right to jump words, Ctrl+W or Ctrl+Backspace to delete a word, Ctrl+U/Ctrl+K to

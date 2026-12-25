@@ -77,6 +77,18 @@ internal sealed class StreamRenderer(string agentName)
 
                 break;
 
+            case PathsReferenced paths:
+                lock (_consoleLock)
+                {
+                    EnsureLineStart();
+                    foreach (var reference in paths.References)
+                    {
+                        WriteLine($"  [path] {FormatPathReference(reference)}", reference.Exists ? ConsoleColor.DarkGray : ConsoleColor.DarkYellow);
+                    }
+                }
+
+                break;
+
             case AttachmentLoading loading:
                 StartActivity(null, elapsed => $"{loading.Path}: {loading.Activity}…{ElapsedSuffix(elapsed)}");
                 break;
@@ -184,6 +196,10 @@ internal sealed class StreamRenderer(string agentName)
     /// Call when the turn ends (normally or not): closes a still-running activity line and the last
     /// text line. <paramref name="interrupted"/>: the user stopped it - say so where it stopped.
     /// </summary>
+    /// <summary>"/home/me/project/ (folder, not attached)" - what the agent got for an @@path.</summary>
+    public static string FormatPathReference(Maxwell.Agents.Attachments.PathReference reference) =>
+        $"{reference.FullPath} ({(reference.IsDirectory ? "folder" : reference.Exists ? "file" : "doesn't exist yet")} - the agent gets the path, not the contents)";
+
     public void EndTurn(bool interrupted = false)
     {
         if (_activity is not null)

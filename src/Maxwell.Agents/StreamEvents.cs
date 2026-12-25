@@ -73,6 +73,9 @@ public enum ToolProgressKind
 /// </summary>
 public sealed record ToolProgress(string ToolName, string Message, ToolProgressKind Kind = ToolProgressKind.Info) : StreamEvent;
 
+/// <summary>The prompt's @@path references: the agent got these paths (not the files).</summary>
+public sealed record PathsReferenced(IReadOnlyList<Attachments.PathReference> References) : StreamEvent;
+
 /// <summary>
 /// Maxwell is compacting the conversation (summarizing older turns, trimming old tool output) - before a
 /// message when the context was nearly full (<paramref name="Automatic"/>), or because of <c>/compact</c>.

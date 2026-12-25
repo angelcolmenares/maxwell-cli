@@ -170,6 +170,27 @@ public sealed class ContextSessionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task APathReference_ReachesTheModelAsAPath_AndTheTranscriptKeepsWhatWasTyped()
+    {
+        var service = CreateService();
+        var session = await service.ResolveAsync(new SessionResolutionRequest());
+        Directory.CreateDirectory(Path.Combine(_root, "work", "images"));
+
+        List<StreamEvent> events = [];
+        await foreach (var e in service.StreamAsync(session, "send everything in @@images/ to me@mail.com"))
+        {
+            events.Add(e);
+        }
+
+        var sent = (string)_server.Requests.Last(r => r["tools"] is not null)["messages"]!.AsArray()
+            .Last(m => (string?)m!["role"] == "user")!["content"]!;
+        Assert.Equal($"send everything in {Path.Combine(_root, "work", "images")}{Path.DirectorySeparatorChar} to me@mail.com", sent);
+        Assert.Equal("send everything in @@images/ to me@mail.com", session.Record.Turns.First(t => t.Role == "user").Content);
+        Assert.True(Assert.Single(Assert.Single(events.OfType<PathsReferenced>()).References).IsDirectory);
+        Assert.DoesNotContain(events, e => e is AttachmentsMissing or AttachmentLoaded);
+    }
+
+    [Fact]
     public async Task WorkAttachesTheTasksAtFiles_AndTheSystemPromptDescribesTheEnvironment()
     {
         var service = CreateService();
