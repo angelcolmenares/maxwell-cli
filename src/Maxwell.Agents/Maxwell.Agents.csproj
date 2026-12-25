@@ -12,6 +12,7 @@
     <!-- Skills that ship with Maxwell; BuiltInSkillSeeder copies them into ~/.maxwell/skills on first run.
          LogicalName keeps the folder layout in the resource name (otherwise MSBuild mangles it). -->
     <EmbeddedResource Include="BuiltInSkills\**\*.*" LogicalName="BuiltInSkills/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="BuiltInLibraries\*.*" LogicalName="BuiltInLibraries/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

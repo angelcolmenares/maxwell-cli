@@ -772,9 +772,11 @@ maxwell-cli -s session-20261225-120641-cc7182 -t -p "now step 2" --agent Writer
   wait for piped input.
 
 **An agent can start Maxwell too** - e.g. a library that hands an image to an agent with a vision
-model: `maxwell-cli --agent ImageAssistant -t -p "describe @\"$1\"" < /dev/null`. Every process
-Maxwell starts (bash, libraries, workflow steps) gets `MAXWELL_DEPTH` (1 for a top-level Maxwell's
-children) and `MAXWELL_PARENT_SESSION` (the session whose agent started it). A Maxwell started that
+model, like the built-in [`vision.sh`](#the-visionsh-library). Every process Maxwell starts
+(bash, libraries, workflow steps) gets `MAXWELL_DEPTH` (1 for a top-level Maxwell's children),
+`MAXWELL_PARENT_SESSION` (the session whose agent started it) and `MAXWELL_CLI` (how to start
+this same Maxwell: the `maxwell-cli` executable - also the one in `bin/` under `dotnet run` - or,
+when there's none, `maxwell-cli.dll`, to run with `dotnet`). A Maxwell started that
 way files its sessions as task sessions - out of `/sessions`, listed by `/sessions all` as
 `started by an agent of <session>` - and may not start Maxwell again: one level of delegation, so
 an agent that delegates to an agent that delegates can't loop. Deeper, chat, `work` and
@@ -970,6 +972,40 @@ maxwell-cli libraries trust deploy.sh  # approve the current version
 
 On Windows, `.sh` libraries run with Git for Windows' bash, found the same way as for the
 `bash` tool (see [Build and run](#build-and-run)).
+
+### The `vision.sh` library
+
+Maxwell ships one library, copied to `~/.maxwell/scripts/vision.sh` the first time it runs (once:
+edit or delete it freely - it isn't put back; to get a fresh copy, delete the file and its line in
+`~/.maxwell/seeded-libraries.txt`). It lets an agent that can't see images - or shouldn't spend its
+context on them - ask an agent that can:
+
+```bash
+vision.sh "How many cats are in the image?" photos/a.jpg photos/b.jpg
+vision.sh "How many cats are there?" ~/photos/                  # a folder: the images directly in it
+vision.sh --together "Which of these photos is the sharpest?" a.jpg b.jpg c.jpg
+vision.sh --ref ignacio.jpg "Does the person in the reference image appear in this photo?" party/
+```
+
+The calling agent writes the question; each image goes to the vision agent with
+`maxwell-cli --agent ImageAssistant -t` (the same Maxwell, through `MAXWELL_CLI`) and comes back
+as a `### <file>` section with its answer. Images are asked about **one at a time** by default -
+more reliable for per-image questions, and one failure doesn't stop the rest; `--together` sends
+them all in one request, for questions that compare them. `--ref FILE` (repeatable) adds a
+reference image to every request, labelled as what or who to look for.
+
+- **The vision agent:** `ImageAssistant` by default, `--agent NAME` or `MAXWELL_VISION_AGENT` for
+  another. Maxwell doesn't create it: add an agent with a vision-capable model to `agents.json`,
+  e.g. `{"name":"ImageAssistant","connection":"llama-cpp","model":"gemma-3-vision"}`.
+- **Exit codes:** `0` every image answered; `1` some failed (their sections say why); `2` a usage
+  error, or the agent can't run at all (e.g. started from a nested Maxwell). The same error twice
+  in a row (no such agent, the model's server down) stops it.
+- **Limits:** a library runs for up to 10 minutes, so with more than about 15 images the agent
+  should call it in batches. Each image's request is a task session, linked to the calling
+  session (see [nested runs](#prompts-from-the-command-line-and-scripts)).
+- **"Is X in the photo?"** The model only knows X from the reference image, and general vision
+  models aren't face recognition systems: treat the answers as a filter, not proof. Some models
+  (Claude, for one) won't identify people by their faces at all.
 
 ### LibrarySmith
 
