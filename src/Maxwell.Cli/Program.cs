@@ -7,4 +7,6 @@ return await MaxwellHost.RunAsync(
     args,
     toolName: "maxwell-cli",
     description: "Maxwell: local AI agents on a llama.cpp server, with resumable on-disk chat sessions.",
-    chat: (service, session, paths, _) => ChatConsole.RunAsync(service, session, paths.WorkingRoot));
+    chat: (service, session, paths, start, _) => start.SingleTurn
+        ? ChatConsole.RunSingleTurnAsync(service, session, start.Prompt!)
+        : ChatConsole.RunAsync(service, session, paths.WorkingRoot, start.Prompt));
