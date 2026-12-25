@@ -686,6 +686,16 @@ public sealed class MaxwellSessionService
             yield return new ContextCompacted(outcome, Automatic: true);
         }
 
+        // @@path references become absolute paths in what the model gets (nothing is read); the
+        // transcript keeps the prompt as typed. Like @file, after the hooks run.
+        var typedMessage = userMessage;
+        var (expanded, pathReferences) = PathReferences.Expand(userMessage, _paths.WorkingRoot);
+        if (pathReferences.Count > 0)
+        {
+            userMessage = expanded;
+            yield return new PathsReferenced(pathReferences);
+        }
+
         // @file references are expanded after the hooks run, so a hook can still add/strip them.
         var parsed = AttachmentParser.Parse(userMessage, _paths.WorkingRoot);
         if (parsed.Missing.Count > 0)
@@ -710,7 +720,7 @@ public sealed class MaxwellSessionService
         session.Record.Turns.Add(new ChatTurnRecord
         {
             Role = "user",
-            Content = userMessage,
+            Content = typedMessage,
             Timestamp = DateTimeOffset.UtcNow,
             Attachments = attachments.Count > 0 ? attachments.Select(a => a.ToInfo()).ToList() : null,
         });

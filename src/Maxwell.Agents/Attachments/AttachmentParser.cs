@@ -17,8 +17,8 @@ namespace Maxwell.Agents.Attachments;
 public static partial class AttachmentParser
 {
     // @ at the start of the prompt or after whitespace / an opening bracket, then either a
-    // "quoted path" or a run of non-whitespace.
-    [GeneratedRegex("""(?<![^\s(\[{])@(?:"(?<quoted>[^"]+)"|(?<bare>[^\s"]+))""")]
+    // "quoted path" or a run of non-whitespace. Not @@: that's a path reference (PathReferences).
+    [GeneratedRegex("""(?<![^\s(\[{])@(?!@)(?:"(?<quoted>[^"]+)"|(?<bare>[^\s"]+))""")]
     private static partial Regex ReferencePattern();
 
     [GeneratedRegex(@"\.[A-Za-z0-9]{1,8}$")]

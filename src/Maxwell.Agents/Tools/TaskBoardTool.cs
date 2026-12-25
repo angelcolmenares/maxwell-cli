@@ -28,7 +28,9 @@ public sealed class TaskBoardTool(TaskStore store, MaxwellConfigRepository confi
         "Files: use absolute paths. Put @ in front of each existing file the assignee must read " +
         "(@C:\\data\\photo.jpg, or @\"C:\\my docs\\report.pdf\" when the path has spaces) - it is attached " +
         "when the task starts, so images, PDFs and documents arrive ready to use. Do NOT put @ in front of " +
-        "files the task creates or overwrites, or of folders (the assignee lists those itself).")]
+        "files the task creates or overwrites, or of folders (the assignee lists those itself). @@path is a " +
+        "reference instead: the assignee gets the path, not the contents - for a folder or files it should act " +
+        "on (send, zip, move) without reading them.")]
     public string CreateTask(
         [Description("Name of the agent that should do the work - must be an agent defined in agents.json.")]
         string assignedAgent,

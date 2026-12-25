@@ -114,8 +114,8 @@ public static class AttachmentPathCompleter
             return null;
         }
 
-        var (start, quoted) = token.Value;
-        var typed = line[(start + (quoted ? 2 : 1))..cursor];
+        var (start, quoted, sigil) = token.Value;
+        var typed = line[(start + sigil.Length + (quoted ? 1 : 0))..cursor];
 
         var lastSeparator = typed.LastIndexOfAny(['/', '\\']);
         var directoryPart = lastSeparator >= 0 ? typed[..(lastSeparator + 1)] : string.Empty;
@@ -144,18 +144,38 @@ public static class AttachmentPathCompleter
             Separator = separator,
             CommonPrefix = LongestCommonPrefix(candidates, namePrefix),
             TypedPrefix = namePrefix,
+            Sigil = sigil,
         };
     }
 
     /// <summary>Index of the @ that starts the token under the cursor, and whether it's the quoted form.</summary>
-    private static (int Start, bool Quoted)? FindToken(string line, int cursor)
+    /// <summary>
+    /// The path being typed at the cursor, and what it starts with: <c>@</c> (attach), <c>@@</c> (a path
+    /// reference - the agent gets the path, not the file), or nothing for a bare path that already
+    /// looks like one (<c>/home/x</c>, <c>~/x</c>, <c>./x</c>, <c>../x</c>, <c>C:\x</c>, <c>C:/x</c>) - completed and
+    /// sent as typed.
+    /// </summary>
+    private static (int Start, bool Quoted, string Sigil)? FindToken(string line, int cursor)
     {
-        // Quoted form first: if the last quote before the cursor is an opening @" (it can't be
-        // closed - it's the last one), the token is everything after it, spaces included.
+        // Quoted form first: if the last quote before the cursor opens a token (it can't be closed -
+        // it's the last one), the token is everything after it, spaces included.
         var lastQuote = line.LastIndexOf('"', cursor - 1);
-        if (lastQuote > 0 && line[lastQuote - 1] == '@' && StartsWord(line, lastQuote - 1))
+        if (lastQuote >= 0 && line.IndexOf('"', lastQuote + 1, cursor - lastQuote - 1) < 0 && line.Take(lastQuote).Count(c => c == '"') % 2 == 0)
         {
-            return (lastQuote - 1, true);
+            if (lastQuote >= 2 && line[lastQuote - 1] == '@' && line[lastQuote - 2] == '@' && StartsWord(line, lastQuote - 2))
+            {
+                return (lastQuote - 2, true, "@@");
+            }
+
+            if (lastQuote >= 1 && line[lastQuote - 1] == '@' && StartsWord(line, lastQuote - 1))
+            {
+                return (lastQuote - 1, true, "@");
+            }
+
+            if (StartsWord(line, lastQuote) && LooksLikePathStart(line[(lastQuote + 1)..cursor]))
+            {
+                return (lastQuote, true, string.Empty);
+            }
         }
 
         // Bare form: walk back to the start of the current word.
@@ -171,13 +191,32 @@ public static class AttachmentPathCompleter
             wordStart++;
         }
 
-        if (wordStart < cursor && line[wordStart] == '@' && line.IndexOf('"', wordStart, cursor - wordStart) < 0)
+        var word = line[wordStart..cursor];
+        if (word.Contains('"'))
         {
-            return (wordStart, false);
+            return null;
         }
 
-        return null;
+        if (word.StartsWith("@@", StringComparison.Ordinal))
+        {
+            return (wordStart, false, "@@");
+        }
+
+        if (word.StartsWith('@'))
+        {
+            return (wordStart, false, "@");
+        }
+
+        return LooksLikePathStart(word) ? (wordStart, false, string.Empty) : null;
     }
+
+    /// <summary>A word that is obviously a path without any marker: absolute, home-, or dot-relative.</summary>
+    internal static bool LooksLikePathStart(string word) =>
+        word.StartsWith('/') || word.StartsWith("~/", StringComparison.Ordinal) || word.StartsWith(@"~\", StringComparison.Ordinal) ||
+        word.StartsWith("./", StringComparison.Ordinal) || word.StartsWith(@".\", StringComparison.Ordinal) ||
+        word.StartsWith("../", StringComparison.Ordinal) || word.StartsWith(@"..\", StringComparison.Ordinal) ||
+        word.StartsWith(@"\\", StringComparison.Ordinal) ||
+        (word.Length >= 3 && char.IsAsciiLetter(word[0]) && word[1] == ':' && word[2] is '/' or '\\');
 
     private static bool StartsWord(string line, int index) =>
         index == 0 || char.IsWhiteSpace(line[index - 1]) || line[index - 1] is '(' or '[' or '{';
