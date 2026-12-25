@@ -162,7 +162,11 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
             {
                 resized = ImageResizer.FitWithin(data, maxPixels);
             }
-            catch (Exception ex) when (ex is SixLabors.ImageSharp.ImageFormatException or SixLabors.ImageSharp.UnknownImageFormatException or NotSupportedException)
+            catch (Exception ex) when (ex is TypeInitializationException or DllNotFoundException or BadImageFormatException)
+            {
+                return Fail(reference, info.Length, $"this agent only takes images up to {maxPixels:N0} pixels (agents.json \"maxImagePixels\"), and on this platform ({System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}) Maxwell can't measure or shrink them: SkiaSharp's native library didn't load", mediaType);
+            }
+            catch (NotSupportedException ex)
             {
                 return Fail(reference, info.Length, $"can't read the image to shrink it under {maxPixels:N0} pixels (agents.json \"maxImagePixels\"): {ex.Message}", mediaType);
             }

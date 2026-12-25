@@ -873,9 +873,12 @@ and to the model, so it doesn't pretend to have read it. Expansion happens after
   `"maxImagePixels": 1000000` on that agent and bigger images are shrunk to that many pixels
   before they're sent, keeping their proportions: `[attach] shot.png (image, 2.1 MB, reduced
   1400x900 → 1247x801 (1.1 MB))`. A phone photo is turned upright first (its EXIF orientation),
-  EXIF data is dropped, and the format is kept (JPEG at quality 90; BMP becomes PNG). The file on
-  disk isn't touched. Without the setting, images go as they are. Applies to every `@image` - in
-  chat, `-t`, `work` tasks and `vision.sh`.
+  EXIF data is dropped, and JPEG (at quality 90), PNG and WebP keep their format; GIF and BMP
+  become PNG. The file on disk isn't touched. Without the setting, images go as they are. Applies
+  to every `@image` - in chat, `-t`, `work` tasks and `vision.sh`. Resizing uses
+  [SkiaSharp](https://github.com/mono/SkiaSharp), whose native library ships for Windows x64/arm64,
+  Linux x64/arm64 and macOS; elsewhere, images for an agent with `maxImagePixels` are skipped with
+  the reason.
 - **Documents**: nothing to install for PDF, Word, PowerPoint, Excel, HTML, EPUB, notebooks and zip.
   For Outlook `.msg`, audio, and scanned PDFs (which need OCR), install an external converter - either
   [markitdown](https://github.com/microsoft/markitdown) (`pip install 'markitdown[all]'`) or the
