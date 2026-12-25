@@ -1,0 +1,178 @@
+using System.Diagnostics;
+using Maxwell.Agents.Libraries;
+using Maxwell.Agents.Storage;
+
+namespace Maxwell.Agents.Tests;
+
+/// <summary>vision.sh, the library that ships with Maxwell, and MAXWELL_CLI, which lets it start the same Maxwell.</summary>
+public sealed class VisionLibraryTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("maxwell-vision-").FullName;
+    private readonly MaxwellPaths _paths;
+
+    public VisionLibraryTests() => _paths = new MaxwellPaths(homeRoot: Path.Combine(_root, "home"), workingRoot: Path.Combine(_root, "work"));
+
+    private string Vision => Path.Combine(_paths.HomeScriptsDir, "vision.sh");
+
+    [Fact]
+    public void Ships_as_a_home_library_every_agent_can_find()
+    {
+        Assert.Contains("vision.sh", new BuiltInLibrarySeeder(_paths).Seed());
+
+        var content = File.ReadAllText(Vision);
+        Assert.DoesNotContain("\r", content);
+        var library = LibraryCatalog.Load(_paths).Find("vision.sh", out var problem);
+        Assert.Null(problem);
+        Assert.Equal(LibraryScope.Home, library!.Scope); // trusted: no approval prompt
+        Assert.Equal(600, library.TimeoutSeconds);
+        Assert.Contains("--together", library.Instructions);
+    }
+
+    [Fact]
+    public void Seeding_is_a_one_time_gift()
+    {
+        var seeder = new BuiltInLibrarySeeder(_paths);
+        seeder.Seed();
+        File.WriteAllText(Vision, "# mine\n");
+        Assert.Empty(seeder.Seed());
+        Assert.Equal("# mine\n", File.ReadAllText(Vision)); // edited: never overwritten
+
+        File.Delete(Vision);
+        Assert.Empty(seeder.Seed());
+        Assert.False(File.Exists(Vision)); // deleted: stays deleted
+    }
+
+    [Fact]
+    public void A_users_own_vision_sh_wins()
+    {
+        Directory.CreateDirectory(_paths.HomeScriptsDir);
+        File.WriteAllText(Vision, "# mine\n");
+        Assert.Empty(new BuiltInLibrarySeeder(_paths).Seed());
+        Assert.Equal("# mine\n", File.ReadAllText(Vision));
+    }
+
+    [Theory]
+    [InlineData("/opt/tools/maxwell-cli", new string[0], "/opt/tools/maxwell-cli")] // the executable itself
+    [InlineData("/usr/bin/dotnet", new[] { "maxwell-cli" }, "BASE/maxwell-cli")] // dotnet maxwell-cli.dll, apphost beside it
+    [InlineData("/usr/bin/dotnet", new[] { "maxwell-cli.dll" }, "BASE/maxwell-cli.dll")] // no apphost: the dll
+    [InlineData("/usr/bin/dotnet", new string[0], null)] // tests, the TUI without the CLI next to it
+    public void MAXWELL_CLI_points_at_this_same_Maxwell(string processPath, string[] files, string? expected)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // the cases use Unix names (maxwell-cli.exe on Windows)
+        }
+
+        var cli = NestedRun.ResolveCli(processPath, "BASE", path => files.Any(f => path == Path.Combine("BASE", f)));
+        Assert.Equal(expected?.Replace("BASE/", "BASE" + Path.DirectorySeparatorChar), cli);
+    }
+
+    // The script itself, with MAXWELL_CLI pointing at a stand-in that prints what it was asked.
+    private (int ExitCode, string Output) RunVision(params string[] arguments)
+    {
+        new BuiltInLibrarySeeder(_paths).Seed();
+        Directory.CreateDirectory(_paths.WorkingRoot);
+        var fake = Path.Combine(_root, "fake-maxwell");
+        File.WriteAllText(fake, """
+            #!/usr/bin/env bash
+            [ "$2" = Nobody ] && { echo "No agent named 'Nobody'" >&2; exit 1; }
+            echo "agent=$2 $3 prompt: ${5//$'\n'/ | }"
+            """.Replace("\r", ""));
+        File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var start = new ProcessStartInfo("bash") { WorkingDirectory = _paths.WorkingRoot, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add(Vision);
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        start.Environment["MAXWELL_CLI"] = fake;
+        start.Environment.Remove("MAXWELL_VISION_AGENT");
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return (process.ExitCode, output);
+    }
+
+    private void Images(params string[] names)
+    {
+        foreach (var name in names)
+        {
+            var path = Path.Combine(_paths.WorkingRoot, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, [0x89, 0x50, 0x4E, 0x47]);
+        }
+    }
+
+    [Fact]
+    public void Asks_about_each_image_separately_and_labels_the_answers()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Images("photos/a.png", "photos/B.JPG", "photos/deeper/c.png", "my photo.webp");
+        File.WriteAllText(Path.Combine(_paths.WorkingRoot, "photos", "notes.txt"), "x");
+
+        var (exitCode, output) = RunVision("How many cats?", "photos", "my photo.webp", "missing.png");
+
+        Assert.Equal(1, exitCode); // missing.png
+        Assert.Contains("### photos/a.png\nagent=ImageAssistant -t prompt:", output);
+        Assert.Contains("Question: How many cats? |  | Image to examine: @\"photos/a.png\"", output);
+        Assert.Contains("### photos/B.JPG", output);
+        Assert.Contains("Image to examine: @\"my photo.webp\"", output);
+        Assert.DoesNotContain("deeper", output); // a folder means the images directly in it
+        Assert.DoesNotContain("notes.txt", output);
+        Assert.Contains("- missing.png: not found", output);
+    }
+
+    [Fact]
+    public void Together_sends_every_image_and_the_references_in_one_request()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Images("ref.png", "a.png", "b.png");
+
+        var (exitCode, output) = RunVision("--together", "--agent", "Vision", "--ref", "ref.png", "Is the person here?", "a.png", "b.png");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("### 2 images together\nagent=Vision", output);
+        Assert.Contains("Reference image (what or who to look for): @\"ref.png\" | Image to examine: @\"a.png\" | Image to examine: @\"b.png\"", output);
+    }
+
+    [Fact]
+    public void The_same_error_twice_stops_and_usage_errors_exit_2()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Images("a.png", "b.png", "c.png");
+
+        var (exitCode, output) = RunVision("--agent", "Nobody", "q", "a.png", "b.png", "c.png");
+        Assert.Equal(1, exitCode);
+        Assert.Contains("FAILED (exit code 1): No agent named 'Nobody'", output);
+        Assert.Contains("Stopped after the same error twice", output);
+        Assert.DoesNotContain("### c.png", output);
+
+        Assert.Equal(2, RunVision("only a question").ExitCode);
+        Assert.Equal(2, RunVision("q", "missing.png").ExitCode); // nothing to examine
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+}

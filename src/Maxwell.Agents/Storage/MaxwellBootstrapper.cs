@@ -133,11 +133,12 @@ public sealed class MaxwellBootstrapper(MaxwellPaths paths)
             RefreshSeededInstructions(workflowSmithInstructionsFile, WorkflowSmithInstructions, PreviousWorkflowSmithInstructions);
         }
 
-        // Skills that ship with Maxwell (e.g. web-browser). Optional extras: if the skills folder
+        // Skills and libraries that ship with Maxwell (e.g. web-browser, vision.sh). Optional extras: if the skills folder
         // can't be written, that must not stop the CLI from starting.
         try
         {
             new BuiltInSkillSeeder(paths).Seed();
+            new BuiltInLibrarySeeder(paths).Seed();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

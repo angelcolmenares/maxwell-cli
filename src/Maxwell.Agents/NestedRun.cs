@@ -6,7 +6,8 @@ namespace Maxwell.Agents;
 /// starts (bash, libraries, workflow steps) inherits two variables:
 /// <list type="bullet">
 ///   <item><c>MAXWELL_DEPTH</c>: how many Maxwells up the chain (1 for a child of a top-level one);</item>
-///   <item><c>MAXWELL_PARENT_SESSION</c>: the session whose agent started it.</item>
+///   <item><c>MAXWELL_PARENT_SESSION</c>: the session whose agent started it;</item>
+///   <item><c>MAXWELL_CLI</c>: how to start this same Maxwell (see <see cref="CliVariable"/>).</item>
 /// </list>
 /// A nested Maxwell files its sessions as task sessions (out of <c>/sessions</c>, like `work`'s), linked
 /// to the parent session; and only <see cref="MaxNestedDepth"/> level is allowed, so an agent that
@@ -16,6 +17,15 @@ public sealed record NestedRun(int Depth, string? ParentSessionId)
 {
     public const string DepthVariable = "MAXWELL_DEPTH";
     public const string ParentSessionVariable = "MAXWELL_PARENT_SESSION";
+
+    /// <summary>
+    /// How a child starts this same Maxwell: the maxwell-cli executable, or its <c>.dll</c> (run it with
+    /// <c>dotnet</c>) when there's no executable - e.g. under <c>dotnet run</c> it's the one in bin/.
+    /// Unset when this process isn't maxwell-cli and none sits next to it.
+    /// </summary>
+    public const string CliVariable = "MAXWELL_CLI";
+
+    private const string CliName = "maxwell-cli";
 
     /// <summary>A top-level Maxwell may start Maxwells; those may not start more.</summary>
     public const int MaxNestedDepth = 1;
@@ -41,7 +51,31 @@ public sealed record NestedRun(int Depth, string? ParentSessionId)
         : null;
 
     /// <summary>Sets what the processes this Maxwell starts will inherit: one level deeper.</summary>
-    public void PrepareChildren() => Environment.SetEnvironmentVariable(DepthVariable, (Depth + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    public void PrepareChildren()
+    {
+        Environment.SetEnvironmentVariable(DepthVariable, (Depth + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (ResolveCli(Environment.ProcessPath, AppContext.BaseDirectory, File.Exists) is { } cli)
+        {
+            Environment.SetEnvironmentVariable(CliVariable, cli);
+        }
+    }
+
+    /// <summary>
+    /// What <see cref="CliVariable"/> holds: this process when it is maxwell-cli's executable (installed tool,
+    /// published app, bin/ under <c>dotnet run</c>); otherwise the maxwell-cli executable or <c>.dll</c> in
+    /// <paramref name="baseDirectory"/> (e.g. started as <c>dotnet maxwell-cli.dll</c>); otherwise null.
+    /// </summary>
+    internal static string? ResolveCli(string? processPath, string baseDirectory, Func<string, bool> fileExists)
+    {
+        if (processPath is not null && string.Equals(Path.GetFileNameWithoutExtension(processPath), CliName, StringComparison.OrdinalIgnoreCase))
+        {
+            return processPath;
+        }
+
+        var executable = Path.Combine(baseDirectory, OperatingSystem.IsWindows() ? CliName + ".exe" : CliName);
+        var dll = Path.Combine(baseDirectory, CliName + ".dll");
+        return fileExists(executable) ? executable : fileExists(dll) ? dll : null;
+    }
 
     /// <summary>The session whose tools run next - what a Maxwell they start reports as its parent.</summary>
     public static void SetActiveSession(string sessionId) => Environment.SetEnvironmentVariable(ParentSessionVariable, sessionId);
