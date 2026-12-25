@@ -523,7 +523,7 @@ rules don't allow, the chat asks:
   commands: `python3 - <<'EOF'` ... `EOF` is one command (the prompt shows the whole script).
   Unless the delimiter is quoted, `$(...)` inside the body still counts, since bash runs it.
 
-**Rules** are `tool` or `tool(pattern)`. For bash the pattern is matched against each command
+**Rules** are `tool` or `tool(pattern)` (and for bash, optionally `... in <folder>` - see below). For bash the pattern is matched against each command
 (`*` = anything); for write/edit against the file path relative to the project (`*` = within a
 folder, `**` = across folders); `workflow(name)` lets agents launch (and resume) that
 [workflow](#agents-launching-workflows) - `workflow` alone, any of them. **Deny always wins.**
@@ -540,9 +540,51 @@ folder, `**` = across folders); `workflow(name)` lets agents launch (and resume)
 | --- | --- |
 | `~/.maxwell/permissions.json` | allow + deny, every project |
 | `~/.maxwell/projects/{ProjectId}/permissions.json` | allow + deny, this project - where **[a]** saves |
-| `./.maxwell/permissions.json` (in the project) | **deny only** - a cloned repository can restrict agents but never grant itself permissions |
+| `./.maxwell/permissions.json` (in the project) | **deny only** - a cloned repository can restrict agents but never grant itself permissions (nor add `directories`) |
 
-**Switches:** `/permissions` in the chat lists the rules in effect; `/permissions off` stops
+**Where a bash command runs.** A bash rule can end with `in <folder>`; it then matches the
+command only when it runs in that folder:
+
+```jsonc
+{
+  "allow": [
+    "bash(npm test*) in C:/code/other/**",          // npm test, but only in that repository
+    "bash(python report.py*) in C:/data/**",
+    "bash(dotnet build*)"                           // no folder: anywhere, as before
+  ],
+  "deny": ["bash(rm *) in C:/prod/**"]
+}
+```
+
+- The folder is where the command runs: the bash tool's working directory, followed through the
+  line's own `cd`/`pushd` (`cd C:/code/other && npm test` runs `npm test` there; a `cd` inside
+  `$(...)` doesn't move the rest). Where that can't be known from the text (`cd "$DIR"`, `cd -`),
+  rules with a folder don't match and the chat asks.
+- Folders are absolute (`C:/x`, or Git Bash's `/c/x`; `~` is your home) or relative to the project
+  (`in tools/**`), with the same `*`/`**` as write/edit; `C:/x/**` includes `C:/x` itself. Case
+  doesn't matter on Windows.
+- **[a]** for a command that runs outside the project suggests a rule for that folder
+  (`bash(npm test*) in C:/code/other/**`), not one that allows it everywhere; the prompt says
+  where it runs (`⚠ bash wants to run, in C:/code/other (outside the project):`).
+- It limits **where** a command runs, not what it touches: `bash in C:/sandbox/**` would also let
+  `rm -rf C:/other` run from there. Scope specific commands rather than everything.
+
+**Extra folders to work in.** List folders outside the project that are also the agents' place to
+work - or add them from the chat with `/permissions add-dir <folder>` (`remove-dir` takes one out;
+both save to this project's user file):
+
+```jsonc
+// ~/.maxwell/projects/{ProjectId}/permissions.json (or ~/.maxwell/permissions.json for every project)
+{ "directories": ["C:/code/ignacio/AI/data"] }
+```
+
+There, write/edit count as inside the project - **[a] all edits this session** covers them too -
+**[a]** for a bash command running there suggests a rule for the whole folder
+(`bash(python3 run.py*) in C:/code/ignacio/AI/data/**`), and agents are told about them (the
+Environment section of their instructions, from their next session). Rules still decide what runs:
+an extra folder doesn't allow anything by itself.
+
+**Switches:** `/permissions` in the chat lists the rules and extra folders in effect; `/permissions off` stops
 asking for the rest of the session (deny rules still apply) and `/permissions on` resumes.
 `--allow-all` starts a chat (or `work` run) that way. `maxwell-cli work` can't ask, so there
 bash/write/edit run only where your allow rules permit, unless you pass `--allow-all`; anything

@@ -273,7 +273,10 @@ public sealed class MaxwellSessionService
             : AgentToolProfile.Filesystem;
 
         // OS, shell, working directory and date. Only the Filesystem profile has a bash tool.
-        instructions = $"{instructions}\n\n{EnvironmentSection.Build(_paths.WorkingRoot, includeShell: profile == AgentToolProfile.Filesystem)}";
+        // Loaded here (not just for the tools below): the environment names the extra folders to work in.
+        var permissions = PermissionPolicy.Load(_paths, project.Id);
+        permissions.WorkflowOfRun = runId => new Workflows.WorkflowRunStore(_paths.GetWorkflowRunsDir(project.Id)).Load(runId)?.Workflow;
+        instructions = $"{instructions}\n\n{EnvironmentSection.Build(_paths.WorkingRoot, includeShell: profile == AgentToolProfile.Filesystem, permissions.Directories)}";
 
         var queueSection = request.IncludeTaskQueue ? BuildTaskQueueSection(project.Id, agentConfig.Name) : null;
         if (queueSection is not null)
@@ -356,8 +359,6 @@ public sealed class MaxwellSessionService
         // it already has the real SessionId.
         var hookSession = new HookSessionInfo { AgentName = agentName, ProjectId = project.Id, SessionId = string.Empty };
 
-        var permissions = PermissionPolicy.Load(_paths, project.Id);
-        permissions.WorkflowOfRun = runId => new Workflows.WorkflowRunStore(_paths.GetWorkflowRunsDir(project.Id)).Load(runId)?.Workflow;
         permissions.AllowAll = AllowAllTools;
         if (ExtraAllowRules is { Count: > 0 } extraRules)
         {

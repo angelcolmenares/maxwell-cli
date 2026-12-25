@@ -17,7 +17,11 @@ public sealed record PermissionRequest(
     IReadOnlyDictionary<string, object?> Arguments,
     IReadOnlyList<string> SuggestedRules,
     bool OutsideProject,
-    bool OfferAlways = true);
+    bool OfferAlways = true)
+{
+    /// <summary>For bash: the folder the command runs in, when that's outside the project and its extra folders.</summary>
+    public string? Directory { get; init; }
+}
 
 public enum PermissionAnswer
 {
@@ -77,7 +81,10 @@ internal sealed class PermissionedAIFunction(AIFunction inner, PermissionPolicy 
                     check.SuggestedRules,
                     OutsideProject: !inner.Name.Equals("bash", StringComparison.OrdinalIgnoreCase) &&
                                     !PermissionPolicy.IsWorkflowTool(inner.Name) &&
-                                    Path.IsPathRooted(check.Subject));
+                                    !policy.IsInWorkArea(check.Subject))
+                {
+                    Directory = check.Directory,
+                };
 
                 var answer = await ask.AskAsync(request, cancellationToken);
                 switch (answer)

@@ -56,7 +56,9 @@ internal sealed class ConsolePermissionPrompt(StreamRenderer renderer) : IPermis
         }
         else if (isBash)
         {
-            StreamRenderer.WriteLine("  ⚠ bash wants to run:", ConsoleColor.Yellow);
+            StreamRenderer.WriteLine(
+                request.Directory is { } directory ? $"  ⚠ bash wants to run, in {directory} (outside the project):" : "  ⚠ bash wants to run:",
+                ConsoleColor.Yellow);
             foreach (var line in request.Subject.ReplaceLineEndings("\n").Split('\n'))
             {
                 StreamRenderer.WriteLine($"      {line}", null);
