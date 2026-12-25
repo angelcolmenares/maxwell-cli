@@ -33,6 +33,7 @@ maxwell/
 - [What you see while an agent works](#what-you-see-while-an-agent-works)
 - [The context window](#the-context-window) (`/context`, `/compact`, automatic compaction)
 - [Sessions and agents in the chat](#sessions-and-agents-in-the-chat) (`/sessions`, `/new`, `/switch`, `/fork`, `/agent`)
+- [Prompts from the command line and scripts](#prompts-from-the-command-line-and-scripts) (`-p`, `-f`, `-t`)
 - [Attaching files with `@`](#attaching-files-with-)
 - [Libraries](#libraries) (runnable scripts agents can discover and use), [LibrarySmith](#librarysmith)
 - [Tasks and `maxwell-cli work`](#tasks-and-maxwell-cli-work)
@@ -66,6 +67,8 @@ maxwell-cli --session 121313
 maxwell-cli --session 121313 --agent MyAgent   # MyAgent continues that conversation (see Sessions)
 maxwell-cli --agent MyAgent
 maxwell-cli --allow-all     # don't ask before bash/write/edit (see Permissions)
+maxwell-cli -p "explain this repo"             # start the chat with a prompt
+maxwell-cli -t -p "summarize @CHANGES.md" > summary.md   # one answer, then exit (see Scripts)
 maxwell-cli work            # run this project's pending tasks (see Tasks)
 maxwell-cli work --allow-all
 maxwell-cli tasks           # list this project's task board
@@ -737,6 +740,36 @@ labels each answer with the agent that gave it.
 
 `/fork` does the same into a new session id (`fork of …` in `/sessions`); forking with the same
 agent copies the conversation as it is.
+
+## Prompts from the command line and scripts
+
+`--prompt`/`-p` and `--file`/`-f` give the first prompt on the command line; `--single-turn`/`-t`
+answers it and exits - for scripts, CI, git hooks or other tools.
+
+```bash
+maxwell-cli -p "explain this repo"                         # the chat starts with it, then goes on
+maxwell-cli -f request.md                                  # same, the prompt read from a file
+maxwell-cli -t -p "summarize @CHANGES.md" > summary.md     # one answer into a file
+git diff | maxwell-cli -t -p "review this diff"            # piped input is added to the prompt
+maxwell-cli -t -f - < request.md                           # -f - reads the prompt from stdin
+maxwell-cli -s session-20261225-120641-cc7182 -t -p "now step 2" --agent Writer
+```
+
+- **The prompt** is `-p`'s text, then `-f`'s file (both can be given), and - with `-t` - whatever is
+  piped in, separated by blank lines. `@file` references work as in the chat. Without `-t`, stdin
+  stays the keyboard and the chat continues after the first answer.
+- **Output.** In a terminal, `-t` looks like one chat turn. When stdout is redirected (a file, a
+  pipe), it gets **only the answer**, as plain text; the tool lines, token counts and session id go
+  to stderr - so `> summary.md` is just the answer.
+- **Permissions.** With a keyboard (stdin is a terminal), bash/write/edit ask as in the chat. With
+  input piped in, nobody can answer, so - as in `maxwell-cli work` - they run only where your
+  rules allow (or with `--allow-all`), and the agent is told why anything else was refused.
+- **The session** is saved like any other: `[session] <id>` on stderr; continue it with
+  `--session <id>`, interactively or with another `-t`. `--agent` and `--allow-all` work as usual.
+- **Exit codes:** `0` answered, `1` the turn failed (a model or connection error), `2` bad
+  arguments (`-t` with no prompt, a `--file` that can't be read), `130` canceled with Ctrl+C.
+- If a CI runner leaves stdin open without sending anything, add `< /dev/null` so `-t` doesn't
+  wait for piped input.
 
 ## Attaching files with `@`
 

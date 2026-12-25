@@ -14,8 +14,11 @@ namespace Maxwell.App;
 /// </summary>
 public static class MaxwellHost
 {
-    /// <summary>A front end's chat: given the resolved session, run until the user leaves.</summary>
-    public delegate Task ChatFrontEnd(MaxwellSessionService service, ActiveSession session, MaxwellPaths paths, CancellationToken cancellationToken);
+    /// <summary>
+    /// A front end's chat: given the resolved session and how it starts (a first prompt, maybe a single
+    /// turn), run until the user leaves - or the one turn is answered. Returns the exit code.
+    /// </summary>
+    public delegate Task<int> ChatFrontEnd(MaxwellSessionService service, ActiveSession session, MaxwellPaths paths, ChatStart start, CancellationToken cancellationToken);
 
     public static Task<int> RunAsync(string[] args, string toolName, string description, ChatFrontEnd chat)
     {
@@ -46,14 +49,21 @@ public static class MaxwellHost
                     return await WorkflowConsole.RunAsync(service, options);
 
                 default:
+                    // Read the prompt (and stdin, for -t) before anything else: a bad --file is a usage error.
+                    var (start, error) = ChatStart.Compose(options, Console.IsInputRedirected ? Console.In.ReadToEnd : null);
+                    if (start is null)
+                    {
+                        Console.Error.WriteLine($"{toolName}: {error}");
+                        return 2;
+                    }
+
                     var session = await service.ResolveAsync(new SessionResolutionRequest
                     {
                         SessionId = options.SessionId,
                         AgentName = options.AgentName,
                     });
 
-                    await chat(service, session, paths, cancellationToken);
-                    return 0;
+                    return await chat(service, session, paths, start, cancellationToken);
             }
         }
         catch (Exception ex)

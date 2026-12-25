@@ -57,6 +57,15 @@ public sealed record MaxwellOptions
     /// <summary>Workflow resume: start again at this step.</summary>
     public string? FromStep { get; init; }
 
+    /// <summary>Chat: the first prompt (-p). With <see cref="SingleTurn"/>, the only one.</summary>
+    public string? Prompt { get; init; }
+
+    /// <summary>Chat: a file whose text is the prompt (-f; "-" = stdin). After <see cref="Prompt"/> when both are given.</summary>
+    public string? PromptFile { get; init; }
+
+    /// <summary>Chat: answer one prompt and exit (-t) - for scripts; the answer goes to stdout.</summary>
+    public bool SingleTurn { get; init; }
+
     /// <summary>Workflow run/resume: <c>-i name=value</c> inputs.</summary>
     public IReadOnlyDictionary<string, string> Inputs { get; init; } = NoInputs;
 
@@ -89,14 +98,28 @@ public static class MaxwellCommandLine
         // ---- chat (the root command) ----
         var session = new Option<string?>("--session", "-s")
         {
-            Description = "Continue session <id> with the agent it was created with. With --agent <name>: continue it " +
-                          "if <name> is its agent, otherwise branch a new session from it using <name>.",
+            Description = "Continue session <id>. With --agent <name>, <name> continues it (the conversation is handed over).",
             HelpName = "id",
+        };
+        var prompt = new Option<string?>("--prompt", "-p")
+        {
+            Description = "Send <text> as the first prompt (@file references work). With --single-turn, the only one.",
+            HelpName = "text",
+        };
+        var promptFile = new Option<string?>("--file", "-f")
+        {
+            Description = "Send the text of <path> as the prompt (after --prompt's, when both are given); \"-\" reads stdin.",
+            HelpName = "path",
+        };
+        var singleTurn = new Option<bool>("--single-turn", "-t")
+        {
+            Description = "Answer one prompt and exit: from --prompt/--file, plus whatever is piped in. The answer goes to " +
+                          "stdout (only the answer, when it's redirected); tool lines and token counts to stderr.",
         };
         var chatAgent = AgentOption("Start a new session with agent <name> (default: Maxwell); with --session, <name> continues that session.");
         var chatAllowAll = AllowAllOption("Let bash/write/edit run without asking. Deny rules still apply.");
 
-        var root = new RootCommand(description) { session, chatAgent, chatAllowAll };
+        var root = new RootCommand(description) { session, chatAgent, chatAllowAll, prompt, promptFile, singleTurn };
         root.SetAction((result, cancellationToken) => run(
             new MaxwellOptions
             {
@@ -104,6 +127,9 @@ public static class MaxwellCommandLine
                 SessionId = result.GetValue(session),
                 AgentName = result.GetValue(chatAgent),
                 AllowAll = result.GetValue(chatAllowAll),
+                Prompt = result.GetValue(prompt),
+                PromptFile = result.GetValue(promptFile),
+                SingleTurn = result.GetValue(singleTurn),
             },
             cancellationToken));
 

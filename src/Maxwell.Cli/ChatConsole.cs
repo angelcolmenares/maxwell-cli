@@ -8,7 +8,8 @@ namespace Maxwell.Cli;
 
 internal static class ChatConsole
 {
-    public static async Task RunAsync(MaxwellSessionService service, ActiveSession session, string workingRoot)
+    /// <param name="firstPrompt">Sent as if typed before the first "you>" (--prompt / --file); then the chat goes on.</param>
+    public static async Task<int> RunAsync(MaxwellSessionService service, ActiveSession session, string workingRoot, string? firstPrompt = null)
     {
         PrintBanner(session);
 
@@ -28,7 +29,8 @@ internal static class ChatConsole
         {
             session = chat.Session;
             var renderer = chat.Renderer;
-            var input = editor.ReadLine("you> ");
+            var input = firstPrompt is { } given ? EchoFirstPrompt(given) : editor.ReadLine("you> ");
+            firstPrompt = null;
 
             if (input is null)
             {
@@ -108,6 +110,7 @@ internal static class ChatConsole
 
         Console.WriteLine();
         Console.WriteLine($"Saved. Resume with: maxwell-cli --session {chat.Session.Record.SessionId}");
+        return 0;
     }
 
     /// <summary><c>/permissions</c> shows the rules in effect; <c>/permissions off|on</c> stops/resumes asking for this session.</summary>
@@ -197,6 +200,97 @@ internal static class ChatConsole
         if (policy.UserProjectFile is { } file)
         {
             StreamRenderer.WriteLine($"  \"[a] always\" saves to {file}", ConsoleColor.DarkGray);
+        }
+    }
+
+    /// <summary>Shows a --prompt/--file prompt as if it had been typed (long ones shortened).</summary>
+    private static string EchoFirstPrompt(string prompt)
+    {
+        var lines = prompt.ReplaceLineEndings("\n").Split('\n');
+        Console.WriteLine($"you> {lines[0]}");
+        if (lines.Length > 1)
+        {
+            StreamRenderer.WriteLine($"     … {lines.Length - 1} more line{(lines.Length == 2 ? "" : "s")}", ConsoleColor.DarkGray);
+        }
+
+        return prompt;
+    }
+
+    /// <summary>
+    /// --single-turn: send <paramref name="prompt"/>, show the work, print the answer, exit.
+    /// When stdout is redirected (a file, a pipe), it gets only the answer, as plain text - tool lines,
+    /// token counts and the session id go to stderr - so <c>maxwell-cli -t -p "…" &gt; out.md</c> is just
+    /// the answer. Without a keyboard (stdin piped), nothing is asked: bash/write/edit run only where
+    /// your rules (or --allow-all) allow, as in `work`.
+    /// </summary>
+    /// <returns>0 answered; 1 the turn failed; 130 canceled (Ctrl+C).</returns>
+    public static async Task<int> RunSingleTurnAsync(MaxwellSessionService service, ActiveSession session, string prompt)
+    {
+        var answerOut = Console.Out;
+        var redirected = Console.IsOutputRedirected;
+        if (redirected)
+        {
+            Console.SetOut(Console.Error);
+        }
+
+        var renderer = new StreamRenderer(session.Record.Agent) { RenderMarkdown = !Console.IsErrorRedirected || !redirected };
+        if (!Console.IsInputRedirected)
+        {
+            service.LibraryApprover = new ConsoleLibraryApprover(renderer);
+            service.PermissionPrompt = new ConsolePermissionPrompt(renderer);
+        }
+
+        using var turn = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCtrlC = (_, e) =>
+        {
+            e.Cancel = true;
+            turn.Cancel();
+        };
+        Console.CancelKeyPress += onCtrlC;
+
+        try
+        {
+            if (!redirected)
+            {
+                EchoFirstPrompt(prompt);
+            }
+
+            await foreach (var streamEvent in service.StreamAsync(session, prompt, turn.Token))
+            {
+                renderer.Handle(streamEvent);
+            }
+
+            renderer.EndTurn();
+            PrintUsage(session);
+            StreamRenderer.WriteLine($"[session] {session.Record.SessionId} - continue with: maxwell-cli --session {session.Record.SessionId}", ConsoleColor.DarkGray);
+
+            if (redirected)
+            {
+                var answer = session.Record.Turns.LastOrDefault(t => t.Role == "assistant")?.Content ?? string.Empty;
+                answerOut.WriteLine(answer.TrimEnd());
+                answerOut.Flush();
+            }
+
+            return 0;
+        }
+        catch (Exception) when (turn.IsCancellationRequested)
+        {
+            renderer.EndTurn(interrupted: true);
+            return 130;
+        }
+        catch (Exception ex)
+        {
+            renderer.EndTurn();
+            StreamRenderer.WriteLine($"error> {ex.Message}", ConsoleColor.Red);
+            return 1;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCtrlC;
+            if (redirected)
+            {
+                Console.SetOut(answerOut);
+            }
         }
     }
 

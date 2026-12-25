@@ -60,6 +60,25 @@ public sealed class MaxwellCommandLineTests
     }
 
     [Fact]
+    public async Task Prompt_file_and_single_turn()
+    {
+        var options = await Run("-p", "review @diff.txt", "-f", "notes.md", "-t", "--agent", "Writer");
+
+        Assert.Equal(MaxwellCommand.Chat, options.Command);
+        Assert.Equal(("review @diff.txt", "notes.md", true, "Writer"), (options.Prompt, options.PromptFile, options.SingleTurn, options.AgentName));
+
+        var longForms = await Run("--prompt", "hi", "--file", "-", "--single-turn", "--session", "session-1");
+        Assert.Equal(("hi", "-", true, "session-1"), (longForms.Prompt, longForms.PromptFile, longForms.SingleTurn, longForms.SessionId));
+
+        // -t is its own option, not "-s t".
+        var turn = await Run("-t", "-p", "x");
+        Assert.True(turn.SingleTurn);
+        Assert.Null(turn.SessionId);
+
+        Assert.False((await Run("-p", "hi")).SingleTurn);
+    }
+
+    [Fact]
     public async Task Workflow_run_takes_inputs_and_allow_all()
     {
         var options = await Run("workflow", "run", "report", "-i", "file=C:\\data\\q3.xlsx", "--input", "note=a=b", "--allow-all");
@@ -91,6 +110,9 @@ public sealed class MaxwellCommandLineTests
     [InlineData("workflow", "list", "--allow-all")]
     [InlineData("workflow", "show")]
     [InlineData("workflow", "run", "x", "--from", "a")]     // --from is for resume
+    [InlineData("work", "--prompt", "x")]           // --prompt/--file/--single-turn are chat only
+    [InlineData("work", "-t")]
+    [InlineData("-p")]                              // --prompt needs its text
     [InlineData("work", "--session", "1")]          // --session is chat only
     [InlineData("tasks", "--allow-all")]            // nothing to allow in a listing
     [InlineData("tasks", "--agent", "X")]
