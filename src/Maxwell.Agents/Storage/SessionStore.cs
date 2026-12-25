@@ -69,6 +69,7 @@ public sealed class SessionStore(MaxwellPaths paths)
             BranchedFromSessionId = record.BranchedFromSessionId,
             Turns = record.Turns.Count(t => t.Role == "user"),
             Origin = record.Origin,
+            ParentSessionId = record.ParentSessionId,
         });
     }
 

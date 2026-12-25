@@ -24,6 +24,9 @@ public sealed class SessionSummary
     /// <summary><see cref="SessionOrigins.Chat"/>, or <see cref="SessionOrigins.Task"/> (`work` and workflow steps). Null for old entries.</summary>
     public string? Origin { get; set; }
 
+    /// <summary>For a session a nested Maxwell ran: the session whose agent started it (see <see cref="NestedRun"/>).</summary>
+    public string? ParentSessionId { get; set; }
+
     /// <summary>Whether `work` or a workflow ran this session - also for entries saved before <see cref="Origin"/> existed.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsTask => Origin == SessionOrigins.Task ||
@@ -69,6 +72,9 @@ public sealed class SessionRecord
 
     /// <summary><see cref="SessionOrigins.Chat"/> or <see cref="SessionOrigins.Task"/>.</summary>
     public string? Origin { get; set; }
+
+    /// <summary>For a session a nested Maxwell ran: the session whose agent started it.</summary>
+    public string? ParentSessionId { get; set; }
 
     /// <summary>
     /// Running total of token usage across every assistant turn in this session

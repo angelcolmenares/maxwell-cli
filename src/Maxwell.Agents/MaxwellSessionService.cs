@@ -166,6 +166,9 @@ public sealed class MaxwellSessionService
     /// <summary>Where everything lives (home and working folders).</summary>
     public MaxwellPaths Paths => _paths;
 
+    /// <summary>Whether this Maxwell was started by one of its agents (from the environment; tests set it).</summary>
+    public NestedRun Nesting { get; set; } = NestedRun.Current;
+
     /// <summary>The agents in agents.json.</summary>
     public IReadOnlyList<AgentConfig> LoadAgents() => _config.LoadAgents();
 
@@ -459,12 +462,18 @@ public sealed class MaxwellSessionService
                 Connection = connectionConfig.Name,
                 Model = agentConfig.Model,
                 CreatedAt = DateTimeOffset.UtcNow,
-                Origin = request.Origin,
+
+                // Started by an agent (maxwell-cli -t from a library, say): a task session, linked to its parent.
+                Origin = Nesting.IsNested ? SessionOrigins.Task : request.Origin,
+                ParentSessionId = Nesting.ParentSessionId,
             };
             isNewSession = true;
         }
 
         hookSession.SessionId = record.SessionId;
+
+        // What a Maxwell started by this session's tools reports as its parent.
+        NestedRun.SetActiveSession(record.SessionId);
 
         return new ActiveSession
         {
