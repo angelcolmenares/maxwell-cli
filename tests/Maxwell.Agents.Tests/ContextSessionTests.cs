@@ -246,11 +246,21 @@ public sealed class ContextSessionTests : IAsyncDisposable
         /// <param name="requiredApiKey">Like llama.cpp's <c>--api-key</c>: requests without this Bearer token get 401.</param>
         public static FakeLlamaServer Start(int contextSize, string? requiredApiKey = null)
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            return new FakeLlamaServer(contextSize, requiredApiKey, port);
+            // Another test can take the port between the probe and the bind: try another one.
+            for (var attempt = 1; ; attempt++)
+            {
+                var probe = new TcpListener(IPAddress.Loopback, 0);
+                probe.Start();
+                var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+                probe.Stop();
+                try
+                {
+                    return new FakeLlamaServer(contextSize, requiredApiKey, port);
+                }
+                catch (HttpListenerException) when (attempt < 10)
+                {
+                }
+            }
         }
 
         private async Task LoopAsync()

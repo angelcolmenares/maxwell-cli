@@ -66,6 +66,9 @@ public sealed class SessionStore(MaxwellPaths paths)
             Agent = record.Agent,
             CreatedAt = record.CreatedAt,
             UpdatedAt = record.UpdatedAt,
+            BranchedFromSessionId = record.BranchedFromSessionId,
+            Turns = record.Turns.Count(t => t.Role == "user"),
+            Origin = record.Origin,
         });
     }
 

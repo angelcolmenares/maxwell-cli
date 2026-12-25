@@ -32,6 +32,7 @@ maxwell/
 - [Stopping and exiting](#stopping-and-exiting)
 - [What you see while an agent works](#what-you-see-while-an-agent-works)
 - [The context window](#the-context-window) (`/context`, `/compact`, automatic compaction)
+- [Sessions and agents in the chat](#sessions-and-agents-in-the-chat) (`/sessions`, `/new`, `/switch`, `/fork`, `/agent`)
 - [Attaching files with `@`](#attaching-files-with-)
 - [Libraries](#libraries) (runnable scripts agents can discover and use), [LibrarySmith](#librarysmith)
 - [Tasks and `maxwell-cli work`](#tasks-and-maxwell-cli-work)
@@ -62,7 +63,7 @@ dotnet pack src/Maxwell.Cli -c Release
 dotnet tool install --global --add-source src/Maxwell.Cli/nupkg maxwell-cli
 maxwell-cli
 maxwell-cli --session 121313
-maxwell-cli --session 121313 --agent MyAgent
+maxwell-cli --session 121313 --agent MyAgent   # MyAgent continues that conversation (see Sessions)
 maxwell-cli --agent MyAgent
 maxwell-cli --allow-all     # don't ask before bash/write/edit (see Permissions)
 maxwell-cli work            # run this project's pending tasks (see Tasks)
@@ -91,7 +92,9 @@ intact on Windows too. If no bash is found, the tool's error says how to fix it.
 In the chat: `/exit` (or `/quit`, `/q`) ends it, Esc or Ctrl+C stops the agent mid-answer,
 `@path` attaches a file (Tab completes), `/permissions`, `/verbose` and `/markdown` change
 what is asked and shown, `/context` shows how full the model's context is and `/compact`
-frees it.
+frees it, and `/sessions`, `/new`, `/switch`, `/fork` and `/agent` move between conversations
+and agents (see [Sessions and agents](#sessions-and-agents-in-the-chat)). `/help` lists them all;
+Tab completes commands, agent names and session ids.
 
 ## On-disk layout
 
@@ -657,6 +660,41 @@ Per agent, in `agents.json`:
 
 The `[tokens]` lines still show each turn's and the session's total usage; a turn with tool calls
 makes several model calls, so its input total is larger than the context it used.
+
+## Sessions and agents in the chat
+
+A session is a conversation. Sessions are saved per project after every turn, and the chat can move
+between them - and hand one to another agent - without leaving:
+
+| Command | What it does |
+|---|---|
+| `/sessions` | Your chats in this project, most recent first, numbered (agent, turns, when; `← current`). `/sessions all` also lists the ones `work` and workflow steps ran. |
+| `/new [agent]` | Start a new, empty session, with this agent or another. |
+| `/switch <n\|id> [agent]` | Open another session: by its number in the last `/sessions`, its id, or the end of its id (`3722eb`). With an agent, that agent continues it. The last exchange is shown to pick the thread up. |
+| `/fork [agent]` | Copy this conversation into a new session and continue there - with this agent, or another to try a different approach. The original is unchanged. |
+| `/agent [name]` | Show this session's agent (model, connection) and the others; with a name, that agent continues this session. |
+
+```
+you> /agent Writer
+  Writer continues this session (session-20261225-120641-cc7182)
+  4 messages from Maxwell carried over; 2 reasoning blocks left out
+you> turn the analysis above into a one-page summary
+Writer> ...
+```
+
+**Handing a session to another agent** (`/agent`, `/switch <id> <agent>`, and
+`maxwell-cli --session <id> --agent <name>`) keeps the session's id: the conversation continues,
+and the new agent answers with its own instructions, tools, model and connection. Its history is
+the conversation so far - what you and the agents said, the tool calls and their results - with
+two things left out because only the old model can use them: its reasoning ("thinking"; Claude's
+is signed and other models can't take it), and, for an agent with `supportsImages: false`, images
+(a note says where one was). A short note at the end tells the new agent it's taking over from the
+previous one. If its model's context window is smaller, automatic compaction makes room on the
+next turn. The transcript marks the handoff (`── Maxwell → Writer ──` when you resume it) and
+labels each answer with the agent that gave it.
+
+`/fork` does the same into a new session id (`fork of …` in `/sessions`); forking with the same
+agent copies the conversation as it is.
 
 ## Attaching files with `@`
 

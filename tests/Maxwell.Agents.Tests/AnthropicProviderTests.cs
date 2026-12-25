@@ -236,11 +236,21 @@ public sealed class AnthropicSessionTests : IAsyncDisposable
 
         public static FakeAnthropic Start()
         {
-            var probe = new TcpListener(IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            return new FakeAnthropic(port);
+            // Another test can take the port between the probe and the bind: try another one.
+            for (var attempt = 1; ; attempt++)
+            {
+                var probe = new TcpListener(IPAddress.Loopback, 0);
+                probe.Start();
+                var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+                probe.Stop();
+                try
+                {
+                    return new FakeAnthropic(port);
+                }
+                catch (HttpListenerException) when (attempt < 10)
+                {
+                }
+            }
         }
 
         private async Task LoopAsync()

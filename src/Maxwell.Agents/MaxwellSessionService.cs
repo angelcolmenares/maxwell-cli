@@ -38,6 +38,15 @@ public sealed class SessionResolutionRequest
     /// finish its job.
     /// </summary>
     public IReadOnlyList<string>? PinnedTools { get; init; }
+
+    /// <summary>
+    /// <c>/fork</c>: copy <see cref="SessionId"/>'s conversation into a new session (with
+    /// <see cref="AgentName"/>, or the same agent) instead of opening it. The original isn't touched.
+    /// </summary>
+    public bool Fork { get; init; }
+
+    /// <summary>Who starts a new session: <see cref="SessionOrigins.Chat"/>, or <see cref="SessionOrigins.Task"/> for `work` and workflow steps.</summary>
+    public string Origin { get; init; } = SessionOrigins.Chat;
 }
 
 public sealed class ActiveSession
@@ -57,6 +66,12 @@ public sealed class ActiveSession
 
     /// <summary>True when this call created a brand-new session id.</summary>
     public required bool IsNewSession { get; init; }
+
+    /// <summary>Set when this call moved the conversation to another agent (a transfer, or a fork to another agent).</summary>
+    public SessionTransfer? Transfer { get; init; }
+
+    /// <summary>For a fork: the session it was copied from.</summary>
+    public string? ForkedFrom { get; init; }
 
     /// <summary>How @file references in prompts are loaded for this session's agent (e.g. whether images are allowed).</summary>
     public AttachmentOptions AttachmentOptions { get; init; } = new();
@@ -221,11 +236,16 @@ public sealed class MaxwellSessionService
             ? _sessions.LoadRecord(project.Id, existingSummary.SessionId)
             : null;
 
-        // Switching --agent on an existing session branches into a new session id
-        // instead of reusing the old session: an AgentSession is created by, and
-        // may carry behaviors specific to, the AIAgent that created it, so it
-        // isn't safe to hand one agent's session to a different agent.
-        var isBranch = existingRecord is not null
+        if (request.Fork && existingRecord is null)
+        {
+            throw new InvalidOperationException($"There's no session '{request.SessionId}' in this project to fork.");
+        }
+
+        // Another agent on an existing session (--session X --agent Y, /switch X Y, /agent Y) is a
+        // transfer: the same session continues with that agent. Its AgentSession is new - one agent's
+        // session object isn't reused by another - and gets the conversation's messages, prepared by
+        // HistoryTransfer. A fork does the same into a new session id.
+        var isTransfer = existingRecord is not null && !request.Fork
             && request.AgentName is not null
             && !string.Equals(request.AgentName, existingRecord.Agent, StringComparison.OrdinalIgnoreCase);
 
@@ -372,8 +392,55 @@ public sealed class MaxwellSessionService
         AgentSession agentSession;
         SessionRecord record;
         bool isNewSession;
+        SessionTransfer? transfer = null;
 
-        if (existingRecord is not null && !isBranch)
+        if (existingRecord is not null && (isTransfer || request.Fork))
+        {
+            // A transfer updates existingRecord in place, so keep who had it before.
+            var fromAgent = existingRecord.Agent;
+            var history = await ReadHistoryAsync(agent, existingRecord);
+            var crossAgent = !string.Equals(fromAgent, agentName, StringComparison.OrdinalIgnoreCase);
+            if (crossAgent)
+            {
+                (history, transfer) = HistoryTransfer.Prepare(history, fromAgent, agentName, agentConfig.SupportsImages ?? true);
+            }
+
+            agentSession = await agent.CreateSessionAsync();
+            if (history.Count > 0)
+            {
+                agentSession.SetInMemoryChatHistory(history);
+            }
+
+            record = request.Fork
+                ? new SessionRecord
+                {
+                    SessionId = SessionStore.NewSessionId(),
+                    CreatedAt = DateTimeOffset.UtcNow,
+                    BranchedFromSessionId = existingRecord.SessionId,
+                    Turns = [.. existingRecord.Turns],
+                    ContextTokens = existingRecord.ContextTokens,
+                    Origin = SessionOrigins.Chat,
+                }
+                : existingRecord;
+            record.Agent = agentName;
+            record.Connection = connectionConfig.Name;
+            record.Model = agentConfig.Model;
+            if (crossAgent)
+            {
+                record.Turns.Add(new ChatTurnRecord
+                {
+                    Role = ChatTurnRecord.HandoffRole,
+                    Content = $"{fromAgent} → {agentName}",
+                    Timestamp = DateTimeOffset.UtcNow,
+                });
+            }
+
+            // Saved now, so the transfer or the fork holds even if no prompt follows.
+            record.SerializedThread = await agent.SerializeSessionAsync(agentSession);
+            _sessions.SaveRecord(project.Id, record);
+            isNewSession = request.Fork;
+        }
+        else if (existingRecord is not null)
         {
             agentSession = existingRecord.SerializedThread is { } serialized
                 ? await agent.DeserializeSessionAsync(serialized)
@@ -386,12 +453,12 @@ public sealed class MaxwellSessionService
             agentSession = await agent.CreateSessionAsync();
             record = new SessionRecord
             {
-                SessionId = isBranch ? SessionStore.NewSessionId() : request.SessionId ?? SessionStore.NewSessionId(),
+                SessionId = request.SessionId ?? SessionStore.NewSessionId(),
                 Agent = agentName,
                 Connection = connectionConfig.Name,
                 Model = agentConfig.Model,
                 CreatedAt = DateTimeOffset.UtcNow,
-                BranchedFromSessionId = isBranch ? existingRecord!.SessionId : null,
+                Origin = request.Origin,
             };
             isNewSession = true;
         }
@@ -405,12 +472,42 @@ public sealed class MaxwellSessionService
             Record = record,
             ProjectId = project.Id,
             IsNewSession = isNewSession,
+            Transfer = transfer,
+            ForkedFrom = request.Fork ? existingRecord!.SessionId : null,
             AttachmentOptions = new AttachmentOptions { SupportsImages = agentConfig.SupportsImages ?? true, Converters = _converters },
             ToolActivity = toolActivity,
             Permissions = permissions,
             Context = ContextSettings.From(agentConfig, contextWindow),
             ContextGuard = contextGuard,
         };
+    }
+
+    /// <summary>This project's sessions, most recently used first.</summary>
+    public IReadOnlyList<SessionSummary> ListSessions() =>
+        _sessions.LoadIndex(GetProjectId()).OrderByDescending(s => s.UpdatedAt).ToList();
+
+    /// <summary>
+    /// How many prompts a session has: from the index, or - for sessions saved before the index counted
+    /// them - from its file.
+    /// </summary>
+    public int CountTurns(SessionSummary summary) =>
+        summary.Turns > 0 || summary.Title == "New session"
+            ? summary.Turns
+            : _sessions.LoadRecord(GetProjectId(), summary.SessionId)?.Turns.Count(t => t.Role == "user") ?? 0;
+
+    /// <summary>
+    /// The messages of a saved conversation, read through <paramref name="agent"/>: an AgentSession's
+    /// state is the chat history the framework keeps (not provider-specific), so any agent can read it.
+    /// </summary>
+    private static async Task<List<ChatMessage>> ReadHistoryAsync(AIAgent agent, SessionRecord record)
+    {
+        if (record.SerializedThread is not { } serialized)
+        {
+            return [];
+        }
+
+        var saved = await agent.DeserializeSessionAsync(serialized);
+        return saved.TryGetInMemoryChatHistory(out var messages) && messages is not null ? messages : [];
     }
 
     /// <summary>
@@ -747,6 +844,7 @@ public sealed class MaxwellSessionService
                 session.Record.Turns.Add(new ChatTurnRecord
                 {
                     Role = "assistant",
+                    Agent = session.Record.Agent,
                     Content = fullReply.Length > 0 ? $"{fullReply}\n\n[interrupted]" : "[interrupted]",
                     Timestamp = DateTimeOffset.UtcNow,
                     Reasoning = reasoning.Length > 0 ? reasoning.ToString() : null,
@@ -781,6 +879,7 @@ public sealed class MaxwellSessionService
         session.Record.Turns.Add(new ChatTurnRecord
         {
             Role = "assistant",
+            Agent = session.Record.Agent,
             Content = assistantReply,
             Timestamp = DateTimeOffset.UtcNow,
             Usage = usage,

@@ -34,7 +34,7 @@ public sealed record MaxwellOptions
     /// <summary>Chat: continue (or branch from) this session.</summary>
     public string? SessionId { get; init; }
 
-    /// <summary>Chat: agent for a new or branched session. Work: only run this agent's tasks.</summary>
+    /// <summary>Chat: the agent for a new session, or - with --session - the agent that continues it. Work: only run this agent's tasks.</summary>
     public string? AgentName { get; init; }
 
     /// <summary>Work: stop after this many tasks.</summary>
@@ -93,7 +93,7 @@ public static class MaxwellCommandLine
                           "if <name> is its agent, otherwise branch a new session from it using <name>.",
             HelpName = "id",
         };
-        var chatAgent = AgentOption("Start a new session with agent <name> (default: Maxwell).");
+        var chatAgent = AgentOption("Start a new session with agent <name> (default: Maxwell); with --session, <name> continues that session.");
         var chatAllowAll = AllowAllOption("Let bash/write/edit run without asking. Deny rules still apply.");
 
         var root = new RootCommand(description) { session, chatAgent, chatAllowAll };

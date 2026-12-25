@@ -15,11 +15,25 @@ public sealed class SessionSummary
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 
-    /// <summary>
-    /// Set when this session was created by continuing an existing session with a
-    /// different agent (see docs/design-notes.md, "switching agents mid-session").
-    /// </summary>
+    /// <summary>Set when this session is a /fork of another: the session it was copied from.</summary>
     public string? BranchedFromSessionId { get; set; }
+
+    /// <summary>How many prompts the user sent (for /sessions).</summary>
+    public int Turns { get; set; }
+
+    /// <summary><see cref="SessionOrigins.Chat"/>, or <see cref="SessionOrigins.Task"/> (`work` and workflow steps). Null for old entries.</summary>
+    public string? Origin { get; set; }
+
+    /// <summary>Whether `work` or a workflow ran this session - also for entries saved before <see cref="Origin"/> existed.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsTask => Origin == SessionOrigins.Task ||
+                          (Origin is null && Title.StartsWith("You have been assigned a task", StringComparison.Ordinal));
+}
+
+public static class SessionOrigins
+{
+    public const string Chat = "chat";
+    public const string Task = "task";
 }
 
 /// <summary>
@@ -38,8 +52,8 @@ public sealed class SessionRecord
     public DateTimeOffset UpdatedAt { get; set; }
 
     /// <summary>
-    /// Set when this session was created by continuing an existing session with a
-    /// different agent (see docs/design-notes.md, "switching agents mid-session").
+    /// Set when this session is a /fork of another (or the old `--agent` branching): the session it
+    /// was copied from. Agent transfers keep the session's id: see <see cref="ChatTurnRecord.HandoffRole"/>.
     /// </summary>
     public string? BranchedFromSessionId { get; set; }
 
@@ -52,6 +66,9 @@ public sealed class SessionRecord
 
     /// <summary>Human-readable transcript, oldest first.</summary>
     public List<ChatTurnRecord> Turns { get; set; } = new();
+
+    /// <summary><see cref="SessionOrigins.Chat"/> or <see cref="SessionOrigins.Task"/>.</summary>
+    public string? Origin { get; set; }
 
     /// <summary>
     /// Running total of token usage across every assistant turn in this session
@@ -71,13 +88,19 @@ public sealed class ChatTurnRecord
     /// <summary>The <see cref="Role"/> of a compaction marker.</summary>
     public const string CompactionRole = "compaction";
 
+    /// <summary>The <see cref="Role"/> of a marker for the conversation moving to another agent ("Maxwell → Writer").</summary>
+    public const string HandoffRole = "handoff";
+
     /// <summary>
     /// "user" | "assistant" | "compaction" (a marker: the model's view of everything before it was
-    /// compacted; <see cref="Content"/> says how much).
+    /// compacted; <see cref="Content"/> says how much) | "handoff" (a marker: another agent continues).
     /// </summary>
     public required string Role { get; set; }
     public required string Content { get; set; }
     public DateTimeOffset Timestamp { get; set; }
+
+    /// <summary>Assistant turns: the agent that answered (a session can change agents).</summary>
+    public string? Agent { get; set; }
 
     /// <summary>
     /// Token usage for this specific turn (assistant turns only - populated from
