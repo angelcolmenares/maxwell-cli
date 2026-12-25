@@ -19,7 +19,16 @@ public interface IDocumentConverter
 }
 
 /// <summary>A document couldn't be converted; the message says why, for the user and the model.</summary>
-public sealed class DocumentConversionException(string message, Exception? inner = null) : Exception(message, inner);
+public class DocumentConversionException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>
+/// The document needs a password to open (a PDF with an open password): none was given, or the one
+/// given is wrong (<see cref="PasswordGiven"/>). A PDF with only a permissions password opens without one.
+/// </summary>
+public sealed class DocumentPasswordException(string message, bool passwordGiven, Exception? inner = null) : DocumentConversionException(message, inner)
+{
+    public bool PasswordGiven { get; } = passwordGiven;
+}
 
 /// <summary>What a converter may need beyond the bytes: the file's name, cancellation, and the other converters (for archives).</summary>
 public sealed class ConversionContext
@@ -36,6 +45,9 @@ public sealed class ConversionContext
     /// rows - so one file doesn't fill the context. True (the <c>read</c> tool): everything.
     /// </summary>
     public bool Complete { get; init; }
+
+    /// <summary>The password to open this file with (a protected PDF); not passed on to files inside archives.</summary>
+    public string? Password { get; init; }
 
     public ConversionContext For(string fileName) => new()
     {
@@ -95,15 +107,19 @@ public sealed class DocumentConverters
 
     /// <summary>Converts a file on disk. Runs on the thread pool; checks <paramref name="cancellationToken"/> as it goes.</summary>
     /// <param name="complete">See <see cref="ConversionContext.Complete"/>.</param>
-    public Task<string> ConvertFileAsync(string path, CancellationToken cancellationToken = default, bool complete = false)
+    /// <param name="password">
+    /// Opens a protected PDF. Such a conversion never goes through <see cref="Cache"/>: the text of a
+    /// protected document isn't left on disk in the clear.
+    /// </param>
+    public Task<string> ConvertFileAsync(string path, CancellationToken cancellationToken = default, bool complete = false, string? password = null)
     {
         if (!TryGet(Path.GetExtension(path), out var converter))
         {
             throw new DocumentConversionException($"no built-in converter for '{Path.GetExtension(path)}' files");
         }
 
-        return Cache is null
-            ? ConvertUncachedAsync(converter, path, complete, cancellationToken)
+        return Cache is null || password is not null
+            ? ConvertUncachedAsync(converter, path, complete, cancellationToken, password)
             : Cache.GetOrAddAsync(
                 path,
                 $"maxwell:{ConversionCache.BuiltInVersion}:{(complete ? "complete" : "sampled")}",
@@ -111,7 +127,7 @@ public sealed class DocumentConverters
                 cancellationToken);
     }
 
-    private Task<string> ConvertUncachedAsync(IDocumentConverter converter, string path, bool complete, CancellationToken cancellationToken)
+    private Task<string> ConvertUncachedAsync(IDocumentConverter converter, string path, bool complete, CancellationToken cancellationToken, string? password = null)
     {
         return Task.Run(() =>
         {
@@ -122,6 +138,7 @@ public sealed class DocumentConverters
                 Converters = this,
                 CancellationToken = cancellationToken,
                 Complete = complete,
+                Password = password,
             });
         }, cancellationToken);
     }

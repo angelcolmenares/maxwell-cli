@@ -205,8 +205,10 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
     {
         var prompt = service.PermissionPrompt;
         var approver = service.LibraryApprover;
+        var passwords = service.PasswordPrompt;
         service.PermissionPrompt = null;
         service.LibraryApprover = null;
+        service.PasswordPrompt = null;
         Running.Value = true;
         try
         {
@@ -217,6 +219,7 @@ public sealed class WorkflowRunner(MaxwellSessionService service)
             Running.Value = false;
             service.PermissionPrompt = prompt;
             service.LibraryApprover = approver;
+            service.PasswordPrompt = passwords;
         }
     }
 

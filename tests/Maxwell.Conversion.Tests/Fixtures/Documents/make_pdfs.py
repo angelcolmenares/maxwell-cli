@@ -38,3 +38,8 @@ c.showPage(); c.save()
 img = Image.new("RGB", (600, 200), "white"); ImageDraw.Draw(img).text((20, 80), "SCANNED TEXT", fill="black"); img.save("/tmp/scan.png")
 c = canvas.Canvas("scanned.pdf", pagesize=letter, invariant=1); c.drawImage("/tmp/scan.png", 50, 500, 500, 160); c.showPage(); c.save()
 print("ok")
+
+# The protected copies of report.pdf are made with qpdf (not by this script):
+#   qpdf --encrypt s3cret owner-pw 256 -- report.pdf report-locked.pdf                       (open password, AES-256)
+#   qpdf --allow-weak-crypto --encrypt s3cret owner-pw 128 --use-aes=n -- report.pdf report-locked-rc4.pdf   (RC4)
+#   qpdf --encrypt "" owner-pw 256 --extract=n --print=none --modify=none -- report.pdf report-restricted.pdf  (permissions only)
