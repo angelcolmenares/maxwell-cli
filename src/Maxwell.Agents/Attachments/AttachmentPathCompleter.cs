@@ -39,6 +39,15 @@ public sealed class PathCompletion
     /// <summary>The name fragment typed after the last separator, e.g. "Ma" in "@src/Ma".</summary>
     public required string TypedPrefix { get; init; }
 
+    /// <summary>
+    /// What the completed token starts with: "@" for attachments; "/" for chat commands; "" for a
+    /// command's argument (an agent's name, a session id).
+    /// </summary>
+    public string Sigil { get; init; } = "@";
+
+    /// <summary>False for words that never take quotes (commands, agent names, session ids).</summary>
+    public bool Quotable { get; init; } = true;
+
     /// <summary>True when Tab can extend the typed text (one candidate, or a longer common prefix).</summary>
     public bool CanExtend => Candidates.Count == 1 || CommonPrefix.Length > TypedPrefix.Length;
 
@@ -51,13 +60,13 @@ public sealed class PathCompletion
     public string Render(PathCandidate candidate)
     {
         var path = DirectoryPart + candidate.Name + (candidate.IsDirectory ? Separator.ToString() : string.Empty);
-        var quoted = Quoted || path.Contains(' ');
+        var quoted = Quotable && (Quoted || path.Contains(' '));
         if (!quoted)
         {
-            return "@" + path + (candidate.IsDirectory ? string.Empty : " ");
+            return Sigil + path + (candidate.IsDirectory ? string.Empty : " ");
         }
 
-        return candidate.IsDirectory ? "@\"" + path : "@\"" + path + "\" ";
+        return candidate.IsDirectory ? Sigil + "\"" + path : Sigil + "\"" + path + "\" ";
     }
 
     /// <summary>Replacement text that extends the token to <see cref="CommonPrefix"/> without picking a candidate.</summary>
@@ -69,7 +78,7 @@ public sealed class PathCompletion
         }
 
         var path = DirectoryPart + CommonPrefix;
-        return Quoted || path.Contains(' ') ? "@\"" + path : "@" + path;
+        return Quotable && (Quoted || path.Contains(' ')) ? Sigil + "\"" + path : Sigil + path;
     }
 }
 

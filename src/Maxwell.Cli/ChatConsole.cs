@@ -12,18 +12,22 @@ internal static class ChatConsole
     {
         PrintBanner(session);
 
-        // Tab completes @file references relative to the working directory; Up/Down recall earlier prompts.
-        var editor = new LineEditor(workingRoot);
-        var renderer = new StreamRenderer(session.Record.Agent);
+        // Tab completes /commands (with agent names and session ids) and @file references relative to
+        // the working directory; Up/Down recall earlier prompts.
+        var editor = new LineEditor((line, cursor) =>
+            ChatCommandCompleter.Complete(line, cursor,
+                () => service.LoadAgents().Select(a => a.Name),
+                () => service.ListSessions().Select(s => s.SessionId))
+            ?? AttachmentPathCompleter.Complete(line, cursor, workingRoot));
 
-        // Project libraries need the user's OK the first time they run; the chat can ask.
-        service.LibraryApprover = new ConsoleLibraryApprover(renderer);
-
-        // bash/write/edit calls the permission rules don't settle are asked here.
-        service.PermissionPrompt = new ConsolePermissionPrompt(renderer);
+        // The session and its renderer can change mid-chat (/new, /switch, /fork, /agent).
+        var chat = new ChatState(service, session);
+        chat.Use(session);
 
         while (true)
         {
+            session = chat.Session;
+            var renderer = chat.Renderer;
             var input = editor.ReadLine("you> ");
 
             if (input is null)
@@ -40,6 +44,12 @@ internal static class ChatConsole
 
             if (trimmed.Length == 0)
             {
+                continue;
+            }
+
+            if (trimmed.StartsWith('/') && await SessionCommands.TryHandleAsync(trimmed, chat))
+            {
+                Console.WriteLine();
                 continue;
             }
 
@@ -80,6 +90,12 @@ internal static class ChatConsole
                 continue;
             }
 
+            if (IsUnknownCommand(trimmed))
+            {
+                StreamRenderer.WriteLine($"  unknown command {trimmed.Split(' ')[0]} - /help lists them", ConsoleColor.Yellow);
+                continue;
+            }
+
             if (!await RunTurnAsync(token => service.StreamAsync(session, trimmed, token), renderer, editor))
             {
                 continue; // interrupted: no usage line
@@ -91,7 +107,7 @@ internal static class ChatConsole
         }
 
         Console.WriteLine();
-        Console.WriteLine($"Saved. Resume with: maxwell-cli --session {session.Record.SessionId}");
+        Console.WriteLine($"Saved. Resume with: maxwell-cli --session {chat.Session.Record.SessionId}");
     }
 
     /// <summary><c>/permissions</c> shows the rules in effect; <c>/permissions off|on</c> stops/resumes asking for this session.</summary>
@@ -148,6 +164,17 @@ internal static class ChatConsole
         {
             StreamRenderer.WriteLine($"  \"[a] always\" saves to {file}", ConsoleColor.DarkGray);
         }
+    }
+
+    /// <summary>
+    /// "/word" that isn't a command - a typo, not a prompt. A path ("/home/me/x.txt is broken") or
+    /// anything with a second "/" in its first word is a prompt.
+    /// </summary>
+    internal static bool IsUnknownCommand(string input)
+    {
+        var first = input.Split(' ')[0];
+        return first.Length > 1 && first[0] == '/' && first.IndexOf('/', 1) < 0 && first[1..].All(char.IsAsciiLetter) &&
+               !ChatCommandCompleter.Commands.Contains(first[1..].ToLowerInvariant());
     }
 
     /// <summary>exit, quit, :q, /exit, /quit, /q - any case.</summary>
@@ -223,21 +250,28 @@ internal static class ChatConsole
         Console.WriteLine("Maxwell CLI");
         Console.WriteLine($"  agent:   {session.Record.Agent}");
         Console.WriteLine($"  session: {session.Record.SessionId}{(session.IsNewSession ? " (new)" : "")}");
-        if (session.Record.BranchedFromSessionId is { } from)
+        if (session.Transfer is { } transfer)
         {
-            Console.WriteLine($"  branched from: {from}");
+            Console.WriteLine($"  continues: {transfer.FromAgent}'s conversation ({transfer.Messages} messages carried over)");
+        }
+        else if (session.Record.BranchedFromSessionId is { } from && session.IsNewSession)
+        {
+            Console.WriteLine($"  forked from: {from}");
         }
         Console.WriteLine("Type /exit (or /quit, /q, exit) to end the chat - or Ctrl+C on an empty prompt.");
         Console.WriteLine("Esc or Ctrl+C stops the agent mid-answer. Attach files with @path (Tab completes, or @\"path with spaces\").");
         Console.WriteLine("/verbose shows each tool's output; /markdown switches answer formatting off/on.");
         Console.WriteLine("/context shows how full the model's context is; /compact summarizes older turns to free it.");
+        Console.WriteLine("/sessions, /new, /switch, /fork and /agent move between sessions and agents; /help lists every command.");
         Console.WriteLine(session.Permissions.AllowAll
             ? "Permissions: off (--allow-all) - bash/write/edit run without asking."
             : "bash/write/edit and launching workflows ask first unless your rules allow them; /permissions shows them.");
         Console.WriteLine();
 
-        foreach (var turn in session.Record.Turns)
+        var turns = session.Record.Turns;
+        for (var index = 0; index < turns.Count; index++)
         {
+            var turn = turns[index];
             foreach (var call in turn.ToolCalls ?? [])
             {
                 var (toolLine, toolColor) = StreamRenderer.FormatToolCall(call);
@@ -248,13 +282,17 @@ internal static class ChatConsole
             {
                 StreamRenderer.WriteLine($"  ── {turn.Content} ──", ConsoleColor.DarkGray);
             }
+            else if (turn.Role == Maxwell.Agents.Models.ChatTurnRecord.HandoffRole)
+            {
+                StreamRenderer.WriteLine($"  ── {turn.Content}: another agent continues ──", ConsoleColor.DarkGray);
+            }
             else if (turn.Role == "user")
             {
                 Console.WriteLine($"you> {turn.Content}");
             }
             else
             {
-                StreamRenderer.PrintAnswer(session.Record.Agent, turn.Content, markdown: !Console.IsOutputRedirected);
+                StreamRenderer.PrintAnswer(AnsweredBy(turns, index, session.Record.Agent), turn.Content, markdown: !Console.IsOutputRedirected);
             }
             foreach (var attachment in turn.Attachments ?? [])
             {
@@ -267,6 +305,21 @@ internal static class ChatConsole
         {
             Console.WriteLine();
         }
+    }
+
+    /// <summary>
+    /// Who wrote an assistant turn: its own record, or - for turns saved before turns recorded it - the
+    /// agent the next handoff marker says the session moved away from; otherwise the session's agent.
+    /// </summary>
+    internal static string AnsweredBy(IReadOnlyList<Maxwell.Agents.Models.ChatTurnRecord> turns, int index, string sessionAgent)
+    {
+        if (turns[index].Agent is { } agent)
+        {
+            return agent;
+        }
+
+        var handoff = turns.Skip(index + 1).FirstOrDefault(t => t.Role == Maxwell.Agents.Models.ChatTurnRecord.HandoffRole);
+        return handoff?.Content.Split(" → ")[0] ?? sessionAgent;
     }
 
     /// <summary>

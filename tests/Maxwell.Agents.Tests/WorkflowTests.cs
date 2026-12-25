@@ -625,6 +625,9 @@ public sealed partial class WorkflowRunTests : IAsyncDisposable
         Assert.DoesNotContain(tasks, t => t.Status is WorkItemStatus.Pending or WorkItemStatus.InProgress);
 
         Assert.Equal(["Writer", "Writer", "Supervisor"], recorder.Agents);
+
+        // Their sessions are marked as task sessions: /sessions lists them only with "all".
+        Assert.All(service.ListSessions(), summary => Assert.True(summary.IsTask));
     }
 
     [Fact]

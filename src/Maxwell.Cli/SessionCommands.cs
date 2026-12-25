@@ -1,0 +1,346 @@
+using Maxwell.Agents;
+using Maxwell.Agents.Models;
+using Maxwell.App.Rendering;
+
+namespace Maxwell.Cli;
+
+/// <summary>What the chat is on right now; session commands replace it.</summary>
+internal sealed class ChatState(MaxwellSessionService service, ActiveSession session)
+{
+    public MaxwellSessionService Service { get; } = service;
+    public ActiveSession Session { get; private set; } = session;
+    public StreamRenderer Renderer { get; private set; } = null!;
+
+    /// <summary>The last /sessions listing, so /switch 3 means its third line.</summary>
+    public List<SessionSummary> Listing { get; set; } = [];
+
+    /// <summary>Points the chat at <paramref name="next"/>: a renderer with its agent's name, and the prompts that use it.</summary>
+    public void Use(ActiveSession next)
+    {
+        var markdown = Renderer?.RenderMarkdown ?? true;
+        var toolOutput = Renderer?.ShowToolOutput ?? false;
+
+        Session = next;
+        Renderer = new StreamRenderer(next.Record.Agent) { RenderMarkdown = markdown, ShowToolOutput = toolOutput };
+
+        // Project libraries need the user's OK the first time they run; bash/write/edit calls the
+        // permission rules don't settle are asked - both through this renderer.
+        Service.LibraryApprover = new ConsoleLibraryApprover(Renderer);
+        Service.PermissionPrompt = new ConsolePermissionPrompt(Renderer);
+    }
+}
+
+/// <summary>
+/// The session commands: <c>/sessions</c>, <c>/new</c>, <c>/switch</c>, <c>/fork</c>, <c>/agent</c>, and
+/// <c>/help</c>. A session is the conversation: <c>/agent</c> and <c>/switch &lt;id&gt; &lt;agent&gt;</c> move
+/// it to another agent under the same id; <c>/fork</c> copies it into a new one.
+/// </summary>
+internal static class SessionCommands
+{
+    private const int ListedByDefault = 15;
+
+    /// <summary>Handles <paramref name="input"/> if it's a session command; false otherwise.</summary>
+    public static async Task<bool> TryHandleAsync(string input, ChatState chat)
+    {
+        var words = input.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var arguments = words.Skip(1).ToArray();
+
+        try
+        {
+            switch (words[0].ToLowerInvariant())
+            {
+                case "/help":
+                    Help();
+                    return true;
+
+                case "/sessions":
+                    if (arguments is not ([] or ["all"]))
+                    {
+                        StreamRenderer.WriteLine("  usage: /sessions [all]", ConsoleColor.Yellow);
+                        return true;
+                    }
+
+                    ListSessions(chat, all: arguments is ["all"]);
+                    return true;
+
+                case "/new":
+                    await NewAsync(chat, arguments);
+                    return true;
+
+                case "/switch":
+                    await SwitchAsync(chat, arguments);
+                    return true;
+
+                case "/fork":
+                    await ForkAsync(chat, arguments);
+                    return true;
+
+                case "/agent":
+                    await AgentAsync(chat, arguments);
+                    return true;
+
+                default:
+                    return false;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or ArgumentException or IOException)
+        {
+            StreamRenderer.WriteLine($"  ✗ {ex.Message}", ConsoleColor.Red);
+            return true;
+        }
+    }
+
+    private static void Help()
+    {
+        (string Command, string What)[] commands =
+        [
+            ("/sessions [all]", "your chats here, most recent first (numbered for /switch); all: every one, with work's"),
+            ("/new [agent]", "start a new, empty session - with this agent or another"),
+            ("/switch <n|id> [agent]", "open another session; with an agent, that agent continues it"),
+            ("/fork [agent]", "copy this conversation into a new session and continue there"),
+            ("/agent [name]", "show this session's agent, or let another agent continue the session"),
+            ("/context", "how full the model's context is"),
+            ("/compact", "summarize older turns to free context"),
+            ("/permissions [on|off]", "the rules for bash/write/edit, or stop/resume asking"),
+            ("/verbose", "show each tool's output (toggle)"),
+            ("/markdown", "format answers as markdown (toggle)"),
+            ("/exit", "save and quit (also /quit, /q, exit, Ctrl+D)"),
+        ];
+        foreach (var (command, what) in commands)
+        {
+            Console.Write($"  {command,-24}");
+            StreamRenderer.WriteLine(what, ConsoleColor.DarkGray);
+        }
+
+        StreamRenderer.WriteLine("  Tab completes commands, agent names and session ids.", ConsoleColor.DarkGray);
+    }
+
+    private static void ListSessions(ChatState chat, bool all)
+    {
+        // `work` and workflow steps start sessions too; they're listed only with "all".
+        var everything = chat.Service.ListSessions();
+        var sessions = everything.Where(s => all || !s.IsTask || s.SessionId == chat.Session.Record.SessionId).ToList();
+        var tasks = everything.Count(s => s.IsTask && s.SessionId != chat.Session.Record.SessionId);
+        if (!sessions.Any(s => s.SessionId == chat.Session.Record.SessionId))
+        {
+            // The current session hasn't been saved yet (no prompt sent): it's still listed, first.
+            sessions.Insert(0, new SessionSummary
+            {
+                SessionId = chat.Session.Record.SessionId,
+                Title = "New session",
+                Agent = chat.Session.Record.Agent,
+                CreatedAt = chat.Session.Record.CreatedAt,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            });
+        }
+
+        chat.Listing = all ? sessions : sessions.Take(ListedByDefault).ToList();
+        var position = 0;
+        foreach (var session in chat.Listing)
+        {
+            var current = session.SessionId == chat.Session.Record.SessionId;
+            var turns = chat.Service.CountTurns(session);
+            Console.Write($"  {++position,2}  ");
+            StreamRenderer.WriteLine(
+                $"{Shorten(session.Title, 50),-50}  {session.Agent,-14} {turns,3} turn{(turns == 1 ? " " : "s")}  {When(session.UpdatedAt)}" +
+                (current ? "  ← current" : string.Empty),
+                current ? ConsoleColor.Cyan : null);
+            StreamRenderer.WriteLine(
+                $"      {session.SessionId}" + (session.IsTask ? "  (work / workflow)" : string.Empty) +
+                (session.BranchedFromSessionId is { } from ? $"  (fork of {from})" : string.Empty),
+                ConsoleColor.DarkGray);
+        }
+
+        if (!all && (sessions.Count > chat.Listing.Count || tasks > 0))
+        {
+            var more = new[]
+            {
+                sessions.Count > chat.Listing.Count ? $"{sessions.Count - chat.Listing.Count} older" : null,
+                tasks > 0 ? $"{tasks} from work and workflows" : null,
+            }.OfType<string>();
+            StreamRenderer.WriteLine($"  … and {string.Join(", ", more)}: /sessions all", ConsoleColor.DarkGray);
+        }
+
+        StreamRenderer.WriteLine("  /switch <n> opens one; /switch <n> <agent> lets another agent continue it.", ConsoleColor.DarkGray);
+    }
+
+    private static async Task NewAsync(ChatState chat, string[] arguments)
+    {
+        var agent = arguments.Length > 0 ? AgentName(chat, arguments[0]) : chat.Session.Record.Agent;
+        var next = await chat.Service.ResolveAsync(new SessionResolutionRequest { AgentName = agent });
+        chat.Use(next);
+        StreamRenderer.WriteLine($"  new session {next.Record.SessionId} with {next.Record.Agent}", ConsoleColor.Cyan);
+    }
+
+    private static async Task SwitchAsync(ChatState chat, string[] arguments)
+    {
+        if (arguments.Length is 0 or > 2)
+        {
+            StreamRenderer.WriteLine("  usage: /switch <n|id> [agent]   (/sessions numbers them)", ConsoleColor.Yellow);
+            return;
+        }
+
+        var target = FindSession(chat, arguments[0]);
+        var agent = arguments.Length == 2 ? AgentName(chat, arguments[1]) : null;
+        if (target == chat.Session.Record.SessionId && agent is null)
+        {
+            StreamRenderer.WriteLine("  that's the current session", ConsoleColor.DarkGray);
+            return;
+        }
+
+        if (target == chat.Session.Record.SessionId)
+        {
+            await AgentAsync(chat, [agent!]);
+            return;
+        }
+
+        var next = await chat.Service.ResolveAsync(new SessionResolutionRequest { SessionId = target, AgentName = agent });
+        chat.Use(next);
+        StreamRenderer.WriteLine($"  switched to {next.Record.SessionId} ({next.Record.Agent}, {Turns(next)})", ConsoleColor.Cyan);
+        ReportTransfer(next);
+        Recap(next);
+    }
+
+    private static async Task ForkAsync(ChatState chat, string[] arguments)
+    {
+        var agent = arguments.Length > 0 ? AgentName(chat, arguments[0]) : null;
+        if (!HasConversation(chat))
+        {
+            StreamRenderer.WriteLine("  nothing to fork yet - send a prompt first (or /new to start another session)", ConsoleColor.Yellow);
+            return;
+        }
+
+        var source = chat.Session.Record.SessionId;
+        var next = await chat.Service.ResolveAsync(new SessionResolutionRequest { SessionId = source, AgentName = agent, Fork = true });
+        chat.Use(next);
+        StreamRenderer.WriteLine($"  forked {source} → {next.Record.SessionId} with {next.Record.Agent}; the original is unchanged", ConsoleColor.Cyan);
+        ReportTransfer(next);
+    }
+
+    private static async Task AgentAsync(ChatState chat, string[] arguments)
+    {
+        var current = chat.Session.Record;
+        if (arguments.Length == 0)
+        {
+            StreamRenderer.WriteLine($"  agent: {current.Agent} ({current.Model} on {current.Connection})", null);
+            StreamRenderer.WriteLine($"  others: {string.Join(", ", chat.Service.LoadAgents().Select(a => a.Name).Where(n => n != current.Agent))}", ConsoleColor.DarkGray);
+            StreamRenderer.WriteLine("  /agent <name> lets one of them continue this session", ConsoleColor.DarkGray);
+            return;
+        }
+
+        var agent = AgentName(chat, arguments[0]);
+        if (string.Equals(agent, current.Agent, StringComparison.OrdinalIgnoreCase))
+        {
+            StreamRenderer.WriteLine($"  {agent} already has this session", ConsoleColor.DarkGray);
+            return;
+        }
+
+        // A session with nothing said yet has nothing to carry over: just start it with that agent.
+        var next = HasConversation(chat)
+            ? await chat.Service.ResolveAsync(new SessionResolutionRequest { SessionId = current.SessionId, AgentName = agent })
+            : await chat.Service.ResolveAsync(new SessionResolutionRequest { AgentName = agent });
+        chat.Use(next);
+        StreamRenderer.WriteLine($"  {next.Record.Agent} continues this session ({next.Record.SessionId})", ConsoleColor.Cyan);
+        ReportTransfer(next);
+    }
+
+    private static void ReportTransfer(ActiveSession session)
+    {
+        if (session.Transfer is not { } transfer)
+        {
+            return;
+        }
+
+        List<string> parts = [$"{transfer.Messages} message{(transfer.Messages == 1 ? "" : "s")} from {transfer.FromAgent} carried over"];
+        if (transfer.RemovedReasoning > 0)
+        {
+            parts.Add($"{transfer.RemovedReasoning} reasoning block{(transfer.RemovedReasoning == 1 ? "" : "s")} left out");
+        }
+
+        if (transfer.RemovedImages > 0)
+        {
+            parts.Add($"{transfer.RemovedImages} image{(transfer.RemovedImages == 1 ? "" : "s")} replaced by a note (this agent doesn't take images)");
+        }
+
+        StreamRenderer.WriteLine($"  {string.Join("; ", parts)}", ConsoleColor.DarkGray);
+    }
+
+    /// <summary>The last exchange of a session you switched to, to pick the thread up again.</summary>
+    private static void Recap(ActiveSession session)
+    {
+        var turns = session.Record.Turns;
+        var lastUser = turns.LastOrDefault(t => t.Role == "user");
+        if (lastUser is null)
+        {
+            return;
+        }
+
+        var reply = turns.Skip(turns.IndexOf(lastUser)).FirstOrDefault(t => t.Role == "assistant");
+        StreamRenderer.WriteLine($"  last: you> {Shorten(lastUser.Content, 100)}", ConsoleColor.DarkGray);
+        if (reply is not null)
+        {
+            StreamRenderer.WriteLine($"        {reply.Agent ?? session.Record.Agent}> {Shorten(reply.Content, 100)}", ConsoleColor.DarkGray);
+        }
+    }
+
+    /// <summary>A number from the last /sessions, a full id, or the end of one (the 6 characters after the time).</summary>
+    private static string FindSession(ChatState chat, string reference)
+    {
+        if (int.TryParse(reference, out var number))
+        {
+            if (chat.Listing.Count == 0)
+            {
+                chat.Listing = chat.Service.ListSessions().Where(s => !s.IsTask).Take(ListedByDefault).ToList();
+            }
+
+            return number >= 1 && number <= chat.Listing.Count
+                ? chat.Listing[number - 1].SessionId
+                : throw new ArgumentException($"there's no session {number} in the last /sessions list");
+        }
+
+        var sessions = chat.Service.ListSessions();
+        var exact = sessions.FirstOrDefault(s => string.Equals(s.SessionId, reference, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null)
+        {
+            return exact.SessionId;
+        }
+
+        var matches = sessions.Where(s => s.SessionId.EndsWith(reference, StringComparison.OrdinalIgnoreCase)).ToList();
+        return matches.Count switch
+        {
+            1 => matches[0].SessionId,
+            0 => throw new ArgumentException($"no session '{reference}' in this project (/sessions lists them)"),
+            _ => throw new ArgumentException($"'{reference}' matches {matches.Count} sessions; use more of the id or its number"),
+        };
+    }
+
+    /// <summary>The agent's name as agents.json spells it.</summary>
+    private static string AgentName(ChatState chat, string name)
+    {
+        var agents = chat.Service.LoadAgents();
+        return agents.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase))?.Name
+               ?? throw new ArgumentException($"no agent named '{name}' (agents: {string.Join(", ", agents.Select(a => a.Name))})");
+    }
+
+    private static bool HasConversation(ChatState chat) => chat.Session.Record.Turns.Any(t => t.Role == "user");
+
+    private static string Turns(ActiveSession session)
+    {
+        var count = session.Record.Turns.Count(t => t.Role == "user");
+        return $"{count} turn{(count == 1 ? "" : "s")}";
+    }
+
+    private static string When(DateTimeOffset time)
+    {
+        var local = time.ToLocalTime();
+        return local.Date == DateTime.Today ? $"today {local:HH:mm}"
+            : local.Date == DateTime.Today.AddDays(-1) ? $"yesterday {local:HH:mm}"
+            : $"{local:yyyy-MM-dd HH:mm}";
+    }
+
+    private static string Shorten(string text, int max)
+    {
+        var line = text.ReplaceLineEndings(" ").Trim();
+        return line.Length <= max ? line : line[..(max - 1)] + "…";
+    }
+}

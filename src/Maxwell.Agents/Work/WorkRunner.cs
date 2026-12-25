@@ -128,6 +128,7 @@ public sealed class WorkRunner(MaxwellSessionService service)
             {
                 AgentName = task.AssignedAgent,
                 IncludeTaskQueue = false,
+                Origin = SessionOrigins.Task,
 
                 // The work prompt tells the agent to finish with one of these, so load them directly
                 // instead of making an unattended agent search for them first.
