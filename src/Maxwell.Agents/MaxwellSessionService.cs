@@ -484,7 +484,12 @@ public sealed class MaxwellSessionService
             IsNewSession = isNewSession,
             Transfer = transfer,
             ForkedFrom = request.Fork ? existingRecord!.SessionId : null,
-            AttachmentOptions = new AttachmentOptions { SupportsImages = agentConfig.SupportsImages ?? true, Converters = _converters },
+            AttachmentOptions = new AttachmentOptions
+            {
+                SupportsImages = agentConfig.SupportsImages ?? true,
+                MaxImagePixels = agentConfig.MaxImagePixels is > 0 ? agentConfig.MaxImagePixels : null,
+                Converters = _converters,
+            },
             ToolActivity = toolActivity,
             Permissions = permissions,
             Context = ContextSettings.From(agentConfig, contextWindow),

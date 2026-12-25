@@ -147,19 +147,46 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
             return Fail(reference, info.Length, "this agent's model doesn't accept images (agents.json: \"supportsImages\": false)", mediaType);
         }
 
-        if (info.Length > _options.MaxImageBytes)
+        // With a pixel limit a big file may still fit once shrunk; it only has to be readable.
+        var readLimit = _options.MaxImagePixels is null ? _options.MaxImageBytes : Math.Max(_options.MaxImageBytes, _options.MaxFileBytes);
+        if (info.Length > readLimit)
         {
-            return Fail(reference, info.Length, $"image is {FormatBytes(info.Length)}, over the {FormatBytes(_options.MaxImageBytes)} limit", mediaType);
+            return Fail(reference, info.Length, $"image is {FormatBytes(info.Length)}, over the {FormatBytes(readLimit)} limit", mediaType);
         }
 
         var data = await File.ReadAllBytesAsync(reference.FullPath, cancellationToken);
+        ImageResizer.Resized? resized = null;
+        if (_options.MaxImagePixels is { } maxPixels)
+        {
+            if (ImageHeader.Read(data) is not { } header)
+            {
+                return Fail(reference, info.Length, $"its contents aren't a PNG, JPEG, GIF, WebP or BMP image, so Maxwell can't check it against this agent's {maxPixels:N0} pixels (agents.json \"maxImagePixels\")", mediaType);
+            }
+
+            try
+            {
+                resized = await _options.ImageResizer.FitWithinAsync(data, maxPixels, cancellationToken);
+            }
+            catch (ImageResizeException ex)
+            {
+                return Fail(reference, info.Length, $"it's {header.Width}x{header.Height}, over this agent's {maxPixels:N0} pixels (agents.json \"maxImagePixels\"), and {ex.Message}", mediaType);
+            }
+        }
+
+        var sent = resized?.Data ?? data;
+        if (sent.LongLength > _options.MaxImageBytes)
+        {
+            return Fail(reference, info.Length, $"image is {FormatBytes(sent.LongLength)}, over the {FormatBytes(_options.MaxImageBytes)} limit", mediaType);
+        }
+
         return new LoadedAttachment
         {
             Reference = reference,
             Kind = AttachmentKind.Image,
-            MediaType = mediaType,
-            Data = data,
+            MediaType = resized?.MediaType ?? mediaType,
+            Data = sent,
             SizeBytes = info.Length,
+            Resized = resized is null ? null : new ImageResize(resized.OriginalWidth, resized.OriginalHeight, resized.Width, resized.Height, sent.LongLength, resized.Tool),
         };
     }
 

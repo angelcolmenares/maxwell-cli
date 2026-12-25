@@ -35,6 +35,10 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
 
+      # The image-resizing tests (agents.json "maxImagePixels") use whichever is installed; run them with both.
+      - name: Install Pillow and ImageMagick
+        run: sudo apt-get update && sudo apt-get install -y python3-pil imagemagick
+
       - name: Restore
         run: dotnet restore Maxwell.sln
 
@@ -42,6 +46,8 @@ jobs:
         run: dotnet build Maxwell.sln --configuration Release --no-restore
 
       - name: Test
+        env:
+          MAXWELL_REQUIRE_IMAGE_TOOLS: "1" # fail, don't skip, when Pillow or ImageMagick is missing
         run: >
           dotnet test Maxwell.sln --configuration Release --no-build
           --logger "trx;LogFilePrefix=test-results"

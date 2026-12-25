@@ -868,6 +868,29 @@ and to the model, so it doesn't pretend to have read it. Expansion happens after
   `llama-server -hf ggml-org/gemma-3-12b-it-GGUF` (downloads the mmproj automatically).
   For a text-only agent set `"supportsImages": false` in its `agents.json` entry and
   `@images` are skipped with a warning instead of the request failing.
+- **Big images**: some servers crash or crawl on them - Loom's `loom-serve` (e.g. through Lemonade)
+  falls over above about 1.2 megapixels, and a 1400x900 screenshot is enough. Set
+  `"maxImagePixels": 1000000` on that agent and bigger images are shrunk to that many pixels
+  before they're sent, keeping their proportions: `[attach] shot.png (image, 2.1 MB, reduced
+  1400x900 → 1247x801 with Pillow (1.1 MB))`. A phone photo is turned upright first (its EXIF orientation),
+  EXIF data is dropped, and JPEG (at quality 90), PNG and WebP keep their format; GIF and BMP
+  become PNG. The file on disk isn't touched. Without the setting, images go as they are. Applies
+  to every `@image` - in chat, `-t`, `work` tasks and `vision.sh`.
+
+  Maxwell ships no image library: it shrinks with what's installed - **Python with
+  [Pillow](https://pypi.org/project/pillow/)** (`pip install Pillow`) first, then
+  **[ImageMagick](https://imagemagick.org)** (`magick`, or ImageMagick 6's `convert` outside
+  Windows). It looks for `python3`/`python` (`python`, `py -3`, `python3` on Windows); set
+  `MAXWELL_PYTHON` or `MAXWELL_MAGICK` to use a specific one. Python runs isolated (`-I`), and both
+  tools are told the image's real format, read from its first bytes, never left to guess. Images
+  within the limit don't need either. A big one when neither is installed is skipped, saying
+  what's missing:
+
+  ```
+  [attach] photo.jpg: skipped - it's 4032x3024, over this agent's 1,000,000 pixels (agents.json
+  "maxImagePixels"), and Maxwell can't shrink it: Pillow isn't installed for python (python -m pip
+  install Pillow); no ImageMagick found (tried magick). Install Pillow (pip install Pillow) or ImageMagick ...
+  ```
 - **Documents**: nothing to install for PDF, Word, PowerPoint, Excel, HTML, EPUB, notebooks and zip.
   For Outlook `.msg`, audio, and scanned PDFs (which need OCR), install an external converter - either
   [markitdown](https://github.com/microsoft/markitdown) (`pip install 'markitdown[all]'`) or the
@@ -996,7 +1019,9 @@ reference image to every request, labelled as what or who to look for.
 
 - **The vision agent:** `ImageAssistant` by default, `--agent NAME` or `MAXWELL_VISION_AGENT` for
   another. Maxwell doesn't create it: add an agent with a vision-capable model to `agents.json`,
-  e.g. `{"name":"ImageAssistant","connection":"llama-cpp","model":"gemma-3-vision"}`.
+  e.g. `{"name":"ImageAssistant","connection":"llama-cpp","model":"gemma-3-vision"}`. If its
+  server can't take big images, add `"maxImagePixels": 1000000` (see
+  [Requirements](#attaching-files-with-)).
 - **Exit codes:** `0` every image answered; `1` some failed (their sections say why); `2` a usage
   error, or the agent can't run at all (e.g. started from a nested Maxwell). The same error twice
   in a row (no such agent, the model's server down) stops it.

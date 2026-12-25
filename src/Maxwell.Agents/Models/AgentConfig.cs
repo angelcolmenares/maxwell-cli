@@ -53,6 +53,13 @@ public sealed class AgentConfig
     public bool? SupportsImages { get; set; }
 
     /// <summary>
+    /// Largest image, in pixels, sent to this agent's model: bigger <c>@</c> images are shrunk to it
+    /// first, keeping their proportions (e.g. 1000000: a 1400x900 screenshot goes as 1247x801). For
+    /// servers that crash or crawl on big images. Omitted: images are sent as they are.
+    /// </summary>
+    public long? MaxImagePixels { get; set; }
+
+    /// <summary>
     /// Whether this agent gets the libraries in {Home,Working}/.maxwell/scripts/ (catalog in its
     /// instructions plus get_library/run_library). Defaults to true when omitted; only agents with
     /// the default Filesystem tool profile get them.
