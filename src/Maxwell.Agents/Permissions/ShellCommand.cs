@@ -6,7 +6,9 @@ namespace Maxwell.Agents.Permissions;
 /// <param name="Text">The command as written, trimmed (e.g. <c>git status --short</c>).</param>
 /// <param name="WritesFile">True when it redirects output into a file (<c>&gt; out.txt</c>, <c>&gt;&gt; log</c>) - not for <c>2&gt;&amp;1</c> or <c>&gt;/dev/null</c>.</param>
 /// <param name="ReadsHeredoc">True when it takes a heredoc (<c>python3 - &lt;&lt;'EOF'</c>): its input isn't in <see cref="Text"/>.</param>
-public sealed record ShellSegment(string Text, bool WritesFile, bool ReadsHeredoc = false);
+/// <param name="Depth">0 for the line's own commands; 1+ inside <c>$(...)</c> or backticks, which run in a subshell
+/// (a <c>cd</c> there doesn't move the rest of the line).</param>
+public sealed record ShellSegment(string Text, bool WritesFile, bool ReadsHeredoc = false, int Depth = 0);
 
 /// <summary>
 /// Just enough shell parsing to judge a command line by its parts: <c>git status &amp;&amp; rm -rf x</c>
@@ -24,11 +26,11 @@ public static class ShellCommand
     public static IReadOnlyList<ShellSegment> Split(string commandLine)
     {
         var segments = new List<ShellSegment>();
-        SplitInto(commandLine, segments);
+        SplitInto(commandLine, segments, 0);
         return segments;
     }
 
-    private static void SplitInto(string text, List<ShellSegment> segments)
+    private static void SplitInto(string text, List<ShellSegment> segments, int depth)
     {
         var current = new StringBuilder();
         var writesFile = false;
@@ -43,7 +45,7 @@ public static class ShellCommand
             var segment = current.ToString().Trim();
             if (segment.Length > 0)
             {
-                segments.Add(new ShellSegment(segment, writesFile, readsHeredoc));
+                segments.Add(new ShellSegment(segment, writesFile, readsHeredoc, depth));
             }
 
             current.Clear();
@@ -72,7 +74,7 @@ public static class ShellCommand
             if (c == '$' && i + 1 < text.Length && text[i + 1] == '(')
             {
                 var end = FindClosingParen(text, i + 2);
-                SplitInto(text[(i + 2)..end], segments);
+                SplitInto(text[(i + 2)..end], segments, depth + 1);
                 current.Append("$()");
                 i = end;
                 continue;
@@ -82,7 +84,7 @@ public static class ShellCommand
             {
                 var end = text.IndexOf('`', i + 1);
                 end = end < 0 ? text.Length : end;
-                SplitInto(text[(i + 1)..end], segments);
+                SplitInto(text[(i + 1)..end], segments, depth + 1);
                 current.Append("``");
                 i = end;
                 continue;
@@ -115,7 +117,7 @@ public static class ShellCommand
                     Flush();
                     if (heredocs.Count > 0)
                     {
-                        i = SkipHeredocBodies(text, i + 1, heredocs, segments) - 1;
+                        i = SkipHeredocBodies(text, i + 1, heredocs, segments, depth) - 1;
                         heredocs.Clear();
                     }
 
@@ -204,7 +206,7 @@ public static class ShellCommand
     /// Skips the bodies of <paramref name="heredocs"/>, which start at <paramref name="start"/> (the line after
     /// the command). Returns where the shell continues reading commands. An unterminated body runs to the end.
     /// </summary>
-    private static int SkipHeredocBodies(string text, int start, List<(string Delimiter, bool StripTabs, bool Literal)> heredocs, List<ShellSegment> segments)
+    private static int SkipHeredocBodies(string text, int start, List<(string Delimiter, bool StripTabs, bool Literal)> heredocs, List<ShellSegment> segments, int depth)
     {
         var position = start;
         foreach (var (delimiter, stripTabs, literal) in heredocs)
@@ -231,7 +233,7 @@ public static class ShellCommand
             {
                 foreach (var substitution in Substitutions(body.ToString()))
                 {
-                    SplitInto(substitution, segments);
+                    SplitInto(substitution, segments, depth + 1);
                 }
             }
         }
@@ -333,6 +335,41 @@ public static class ShellCommand
     /// Commands that only look - listing, reading, searching, git status/log/diff - and so run
     /// without asking. Anything that writes a file through a redirection never counts.
     /// </summary>
+    /// <summary>
+    /// The folder each segment runs in: <paramref name="start"/> (the bash tool's workingDirectory), moved
+    /// by every <c>cd</c>/<c>pushd</c> of the line itself, in order (<c>cd C:/x &amp;&amp; npm test</c>: npm test
+    /// runs in C:/x). A <c>cd</c> inside <c>$(...)</c> or backticks moves nothing - it's a subshell. Null
+    /// from where the folder can't be known from the text (<c>cd "$DIR"</c>, <c>cd -</c>, <c>popd</c>,
+    /// a plain <c>cd</c>... ) - rules that need a folder don't match there.
+    /// </summary>
+    public static IReadOnlyList<string?> Directories(IReadOnlyList<ShellSegment> segments, string? start, bool windows)
+    {
+        var directories = new List<string?>(segments.Count);
+        var current = start;
+        foreach (var segment in segments)
+        {
+            directories.Add(current);
+            if (segment.Depth > 0)
+            {
+                continue;
+            }
+
+            var words = Words(segment.Text);
+            if (words.Count == 0 || words[0] is not ("cd" or "pushd" or "popd"))
+            {
+                continue;
+            }
+
+            var targets = words.Skip(1).Where(w => w is not ("-P" or "-L" or "-e" or "--")).ToList();
+            current = words[0] != "popd" && targets is [var target] && target != "-" &&
+                      target.IndexOfAny(['$', '`', '*', '?', '[', '{']) < 0
+                ? PermissionPaths.Normalize(target, current, windows) // null for a relative target from an unknown folder
+                : null;
+        }
+
+        return directories;
+    }
+
     public static bool IsReadOnly(ShellSegment segment)
     {
         if (segment.WritesFile)

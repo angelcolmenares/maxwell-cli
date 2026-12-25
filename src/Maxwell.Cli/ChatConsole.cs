@@ -114,6 +114,31 @@ internal static class ChatConsole
     private static void PermissionsCommand(ActiveSession session, string argument)
     {
         var policy = session.Permissions;
+        var words = argument.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length > 0 && words[0].ToLowerInvariant() is "add-dir" or "remove-dir")
+        {
+            var folder = words.Length > 1 ? words[1].Trim().Trim('"') : string.Empty;
+            if (folder.Length == 0)
+            {
+                StreamRenderer.WriteLine($"  usage: /permissions {words[0].ToLowerInvariant()} <folder>", ConsoleColor.Yellow);
+            }
+            else if (words[0].Equals("add-dir", StringComparison.OrdinalIgnoreCase))
+            {
+                var added = policy.AddDirectory(folder);
+                StreamRenderer.WriteLine(added is not null
+                    ? $"  {added} is now also a place to work: edits there are covered like the project's, and bash rules for it are scoped to it (saved for this project)."
+                    : $"  {folder} isn't an existing folder", added is null ? ConsoleColor.Yellow : ConsoleColor.DarkGray);
+            }
+            else
+            {
+                StreamRenderer.WriteLine(policy.RemoveDirectory(folder)
+                    ? $"  removed {folder} from the folders to work in"
+                    : $"  {folder} isn't one of the folders to work in", ConsoleColor.DarkGray);
+            }
+
+            return;
+        }
+
         switch (argument.ToLowerInvariant())
         {
             case "off":
@@ -131,7 +156,7 @@ internal static class ChatConsole
                 break;
 
             default:
-                StreamRenderer.WriteLine("  usage: /permissions [on|off]", ConsoleColor.Yellow);
+                StreamRenderer.WriteLine("  usage: /permissions [on|off] | add-dir <folder> | remove-dir <folder>", ConsoleColor.Yellow);
                 return;
         }
 
@@ -140,6 +165,10 @@ internal static class ChatConsole
             : "on";
         StreamRenderer.WriteLine($"  asking: {mode}", null);
         StreamRenderer.WriteLine("  always allowed: read-only commands (ls, cat, grep, git status/log/diff, ...)", ConsoleColor.DarkGray);
+        foreach (var directory in policy.Directories)
+        {
+            StreamRenderer.WriteLine($"  folder {directory} (also a place to work)", ConsoleColor.Cyan);
+        }
         foreach (var rule in policy.AllowRules)
         {
             StreamRenderer.WriteLine($"  allow  {rule.Text}", ConsoleColor.Green);
@@ -153,6 +182,11 @@ internal static class ChatConsole
         foreach (var ignored in policy.IgnoredProjectAllowRules)
         {
             StreamRenderer.WriteLine($"  ignored {ignored} (allow rules in the project's .maxwell/permissions.json don't count)", ConsoleColor.Yellow);
+        }
+
+        foreach (var ignored in policy.IgnoredProjectDirectories)
+        {
+            StreamRenderer.WriteLine($"  ignored folder {ignored} (\"directories\" in the project's .maxwell/permissions.json don't count)", ConsoleColor.Yellow);
         }
 
         foreach (var problem in policy.Problems)

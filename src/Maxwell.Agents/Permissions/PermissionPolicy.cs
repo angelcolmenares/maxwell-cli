@@ -16,11 +16,13 @@ public enum PermissionVerdict
 /// <param name="Reason">For Deny: which rule refused it.</param>
 /// <param name="Subject">What is being judged: the bash command, or the file path (relative when inside the project).</param>
 /// <param name="SuggestedRules">For Ask on bash: the allow rules "[a] always" would add (one per command not yet allowed).</param>
+/// <param name="Directory">For bash: where the command runs, when that's outside the project and its extra folders (for the prompt).</param>
 public sealed record PermissionCheck(
     PermissionVerdict Verdict,
     string? Reason,
     string Subject,
-    IReadOnlyList<string> SuggestedRules);
+    IReadOnlyList<string> SuggestedRules,
+    string? Directory = null);
 
 /// <summary>
 /// Decides whether a call to a tool with side effects - <c>bash</c>, <c>write</c>, <c>edit</c> - may run.
@@ -69,12 +71,127 @@ public sealed class PermissionPolicy
         string workingRoot,
         IEnumerable<PermissionRule>? allow = null,
         IEnumerable<PermissionRule>? deny = null,
-        string? userProjectFile = null)
+        string? userProjectFile = null,
+        IEnumerable<string>? directories = null)
     {
         _workingRoot = Path.GetFullPath(workingRoot);
         _allow.AddRange(allow ?? []);
         _deny.AddRange(deny ?? []);
         _userProjectFile = userProjectFile;
+        foreach (var directory in directories ?? [])
+        {
+            AddDirectoryInMemory(directory);
+        }
+    }
+
+    private readonly List<string> _directories = [];
+
+    /// <summary>
+    /// Folders outside the project that are also a place to work ("directories" in your permissions.json):
+    /// write/edit there count as inside the project ("[a] all edits this session" covers them), and the
+    /// "[a] always" rule for a bash command running there is scoped to that folder. Normalized paths.
+    /// </summary>
+    public IReadOnlyList<string> Directories
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _directories.ToList();
+            }
+        }
+    }
+
+    /// <summary>The project's own permissions.json "directories" - ignored: a repository can't extend its own reach.</summary>
+    public IReadOnlyList<string> IgnoredProjectDirectories { get; init; } = [];
+
+    /// <summary>The project folder, or one of <see cref="Directories"/>: a path (absolute, or relative to the project).</summary>
+    public bool IsInWorkArea(string path)
+    {
+        var full = PermissionPaths.Normalize(path, Root);
+        if (full is null)
+        {
+            return false;
+        }
+
+        return PermissionPaths.IsWithin(full, Root) || Directories.Any(d => PermissionPaths.IsWithin(full, d));
+    }
+
+    private string Root => PermissionPaths.Normalize(_workingRoot, null) ?? _workingRoot.Replace('\\', '/');
+
+    /// <summary>Adds a folder to <see cref="Directories"/> and saves it to this project's user rules file.</summary>
+    /// <returns>The folder as stored, or null when it isn't an existing folder.</returns>
+    public string? AddDirectory(string path)
+    {
+        var full = PermissionPaths.Normalize(path, Root);
+        if (full is null || !System.IO.Directory.Exists(full))
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            if (AddDirectoryInMemory(full))
+            {
+                SaveDirectories();
+            }
+        }
+
+        return full;
+    }
+
+    /// <summary>Removes a folder from <see cref="Directories"/> (and from this project's user rules file).</summary>
+    public bool RemoveDirectory(string path)
+    {
+        var full = PermissionPaths.Normalize(path, Root);
+        lock (_gate)
+        {
+            var removed = full is not null && _directories.RemoveAll(d => string.Equals(d, full, StringComparison.OrdinalIgnoreCase)) > 0;
+            if (removed)
+            {
+                SaveDirectories();
+            }
+
+            return removed;
+        }
+    }
+
+    private bool AddDirectoryInMemory(string path)
+    {
+        var full = PermissionPaths.Normalize(path, Root);
+        if (full is null || _directories.Any(d => string.Equals(d, full, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        _directories.Add(full);
+        return true;
+    }
+
+    private void SaveDirectories()
+    {
+        if (_userProjectFile is null)
+        {
+            return;
+        }
+
+        var root = ReadJson(_userProjectFile) ?? new JsonObject();
+        var array = new JsonArray();
+        foreach (var directory in _directories)
+        {
+            array.Add(directory);
+        }
+
+        root["directories"] = array;
+        WriteUserProjectFile(root);
+    }
+
+    private void WriteUserProjectFile(JsonObject root)
+    {
+        System.IO.Directory.CreateDirectory(Path.GetDirectoryName(_userProjectFile!)!);
+        var temp = _userProjectFile + ".tmp";
+        File.WriteAllText(temp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(temp, _userProjectFile!, overwrite: true);
     }
 
     /// <summary>Skip asking for the rest of the session (deny rules still apply).</summary>
@@ -98,14 +215,17 @@ public sealed class PermissionPolicy
     public static PermissionPolicy Load(MaxwellPaths paths, string projectId)
     {
         var problems = new List<string>();
-        var (homeAllow, homeDeny) = ReadFile(paths.HomePermissionsFile, problems);
+        var (homeAllow, homeDeny, homeDirectories) = ReadFile(paths.HomePermissionsFile, problems);
         var userProjectFile = Path.Combine(paths.GetProjectDir(projectId), "permissions.json");
-        var (projectAllow, projectDeny) = ReadFile(userProjectFile, problems);
-        var (shippedAllow, shippedDeny) = ReadFile(paths.WorkingPermissionsFile, problems);
+        var (projectAllow, projectDeny, projectDirectories) = ReadFile(userProjectFile, problems);
+        var (shippedAllow, shippedDeny, shippedDirectories) = ReadFile(paths.WorkingPermissionsFile, problems);
 
-        return new PermissionPolicy(paths.WorkingRoot, [.. homeAllow, .. projectAllow], [.. homeDeny, .. projectDeny, .. shippedDeny], userProjectFile)
+        return new PermissionPolicy(
+            paths.WorkingRoot, [.. homeAllow, .. projectAllow], [.. homeDeny, .. projectDeny, .. shippedDeny], userProjectFile,
+            [.. homeDirectories, .. projectDirectories])
         {
             IgnoredProjectAllowRules = shippedAllow.Select(r => r.Text).ToList(),
+            IgnoredProjectDirectories = shippedDirectories,
             Problems = problems,
         };
     }
@@ -126,7 +246,7 @@ public sealed class PermissionPolicy
         }
 
         return tool.Equals("bash", StringComparison.OrdinalIgnoreCase)
-            ? EvaluateBash(Argument(arguments, "command"))
+            ? EvaluateBash(Argument(arguments, "command"), Argument(arguments, "workingDirectory"))
             : EvaluateFile(tool, Argument(arguments, "path"));
     }
 
@@ -155,9 +275,13 @@ public sealed class PermissionPolicy
         return new PermissionCheck(PermissionVerdict.Ask, null, name, [$"{WorkflowRuleTool}({name})"]);
     }
 
-    private PermissionCheck EvaluateBash(string command)
+    private PermissionCheck EvaluateBash(string command, string workingDirectory)
     {
         var segments = ShellCommand.Split(command);
+        var windows = OperatingSystem.IsWindows();
+        var start = PermissionPaths.Normalize(string.IsNullOrWhiteSpace(workingDirectory) ? Root : workingDirectory, Root, windows);
+        var directories = ShellCommand.Directories(segments, start, windows);
+        var root = Root;
         List<PermissionRule> allow, deny;
         lock (_gate)
         {
@@ -166,9 +290,10 @@ public sealed class PermissionPolicy
         }
 
         // Judge the whole line too, so "bash(rm -rf /*)" also catches it inside a longer command.
-        foreach (var subject in segments.Select(s => s.Text).Append(command.Trim()))
+        var judged = segments.Select((s, i) => (s.Text, Directory: directories[i])).Append((Text: command.Trim(), Directory: start));
+        foreach (var (subject, directory) in judged)
         {
-            if (deny.FirstOrDefault(r => r.Matches("bash", subject)) is { } rule)
+            if (deny.FirstOrDefault(r => r.Matches("bash", subject, directory, root)) is { } rule)
             {
                 return new PermissionCheck(PermissionVerdict.Deny, $"denied by the rule {rule.Text}", command, []);
             }
@@ -180,7 +305,8 @@ public sealed class PermissionPolicy
         }
 
         var notAllowed = segments
-            .Where(s => !ShellCommand.IsReadOnly(s) && !allow.Any(r => r.Matches("bash", s.Text)))
+            .Select((segment, i) => (Segment: segment, Directory: directories[i]))
+            .Where(s => !ShellCommand.IsReadOnly(s.Segment) && !allow.Any(r => r.Matches("bash", s.Segment.Text, s.Directory, root)))
             .ToList();
 
         if (notAllowed.Count == 0)
@@ -190,9 +316,35 @@ public sealed class PermissionPolicy
 
         // "Always" only when every command that asks has a safe rule; otherwise saving rules for some
         // of them would still leave this line asking (and an inline script can't have a rule at all).
-        var patterns = notAllowed.Select(ShellCommand.SuggestPattern).ToList();
-        var suggested = patterns.Any(p => p is null) ? [] : patterns.Select(p => $"bash({p})").Distinct().ToList();
-        return new PermissionCheck(PermissionVerdict.Ask, null, command, suggested);
+        // A command that runs outside the project gets a rule for that folder only - or for the extra
+        // folder it's in - not one that would allow it everywhere.
+        var suggested = new List<string>();
+        foreach (var (segment, directory) in notAllowed)
+        {
+            if (ShellCommand.SuggestPattern(segment) is not { } pattern)
+            {
+                suggested.Clear();
+                break;
+            }
+
+            var scope = ScopeFor(directory);
+            suggested.Add(scope is null ? $"bash({pattern})" : $"bash({pattern}) in {scope}");
+        }
+
+        var outside = notAllowed.Select(s => s.Directory).FirstOrDefault(d => d is not null && !PermissionPaths.IsWithin(d, root));
+        return new PermissionCheck(PermissionVerdict.Ask, null, command, suggested.Distinct().ToList(), outside);
+    }
+
+    /// <summary>The folder an "always" rule for a command running in <paramref name="directory"/> is scoped to (null: unscoped).</summary>
+    private string? ScopeFor(string? directory)
+    {
+        if (directory is null || PermissionPaths.IsWithin(directory, Root))
+        {
+            return null;
+        }
+
+        var extra = Directories.FirstOrDefault(d => PermissionPaths.IsWithin(directory, d));
+        return (extra ?? directory).TrimEnd('/') + "/**";
     }
 
     private PermissionCheck EvaluateFile(string tool, string path)
@@ -219,7 +371,7 @@ public sealed class PermissionPolicy
                 return new PermissionCheck(PermissionVerdict.Deny, $"denied by the rule {rule.Text}", subject, []);
             }
 
-            if (AllowAll || _allow.Any(r => r.Matches(tool, subject)) || (AcceptEdits && inside))
+            if (AllowAll || _allow.Any(r => r.Matches(tool, subject)) || (AcceptEdits && (inside || InExtraDirectory(fullPath))))
             {
                 return new PermissionCheck(PermissionVerdict.Allow, null, subject, []);
             }
@@ -267,12 +419,12 @@ public sealed class PermissionPolicy
             }
 
             root["allow"] = array;
-            Directory.CreateDirectory(Path.GetDirectoryName(_userProjectFile)!);
-            var temp = _userProjectFile + ".tmp";
-            File.WriteAllText(temp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(temp, _userProjectFile, overwrite: true);
+            WriteUserProjectFile(root);
         }
     }
+
+    private bool InExtraDirectory(string fullPath) =>
+        PermissionPaths.Normalize(fullPath, null) is { } full && _directories.Any(d => PermissionPaths.IsWithin(full, d));
 
     private bool IsInside(string fullPath)
     {
@@ -283,13 +435,14 @@ public sealed class PermissionPolicy
     private static string Argument(IReadOnlyDictionary<string, object?> arguments, string name) =>
         arguments.TryGetValue(name, out var value) ? ToolCallFormatting.ToText(value) : string.Empty;
 
-    private static (List<PermissionRule> Allow, List<PermissionRule> Deny) ReadFile(string path, List<string> problems)
+    private static (List<PermissionRule> Allow, List<PermissionRule> Deny, List<string> Directories) ReadFile(string path, List<string> problems)
     {
         var allow = new List<PermissionRule>();
         var deny = new List<PermissionRule>();
+        var directories = new List<string>();
         if (!File.Exists(path))
         {
-            return (allow, deny);
+            return (allow, deny, directories);
         }
 
         JsonObject? root;
@@ -300,7 +453,7 @@ public sealed class PermissionPolicy
         catch (Exception ex)
         {
             problems.Add($"{path}: {ex.Message}");
-            return (allow, deny);
+            return (allow, deny, directories);
         }
 
         foreach (var (key, list) in new[] { ("allow", allow), ("deny", deny) })
@@ -320,12 +473,28 @@ public sealed class PermissionPolicy
                 }
                 else
                 {
-                    problems.Add($"{path}: '{text}' is not a valid rule (expected tool or tool(pattern))");
+                    problems.Add($"{path}: '{text}' is not a valid rule (expected tool, tool(pattern), or bash(pattern) in <folder>)");
                 }
             }
         }
 
-        return (allow, deny);
+        if (root?["directories"] is JsonArray folders)
+        {
+            foreach (var item in folders)
+            {
+                if (item?.GetValueKind() == JsonValueKind.String && item.GetValue<string>().Trim() is { Length: > 0 } folder &&
+                    (Path.IsPathRooted(folder) || folder.StartsWith('~') || folder.StartsWith('/')))
+                {
+                    directories.Add(folder);
+                }
+                else
+                {
+                    problems.Add($"{path}: '{item?.ToJsonString()}' in \"directories\" isn't an absolute folder path");
+                }
+            }
+        }
+
+        return (allow, deny, directories);
     }
 
     private static JsonObject? ReadJson(string path) =>

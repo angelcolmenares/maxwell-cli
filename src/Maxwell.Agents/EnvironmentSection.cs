@@ -11,15 +11,16 @@ namespace Maxwell.Agents;
 /// </summary>
 public static class EnvironmentSection
 {
-    public static string Build(string workingRoot, bool includeShell) => Build(
+    public static string Build(string workingRoot, bool includeShell, IReadOnlyList<string>? extraDirectories = null) => Build(
         OperatingSystem.IsWindows(),
         RuntimeInformation.OSDescription,
         includeShell ? Tools.ShellLocator.Bash : null,
         workingRoot,
-        DateTime.Now);
+        DateTime.Now,
+        extraDirectories);
 
     /// <summary>The text itself, with its inputs passed in so it can be tested on any OS.</summary>
-    internal static string Build(bool isWindows, string osDescription, string? bash, string workingRoot, DateTime now)
+    internal static string Build(bool isWindows, string osDescription, string? bash, string workingRoot, DateTime now, IReadOnlyList<string>? extraDirectories = null)
     {
         var builder = new StringBuilder();
         builder.AppendLine("## Environment");
@@ -43,6 +44,10 @@ public static class EnvironmentSection
         }
 
         builder.AppendLine($"- Working directory: {workingRoot}");
+        if (extraDirectories is { Count: > 0 })
+        {
+            builder.AppendLine($"- Also yours to work in (the user added them): {string.Join(", ", extraDirectories)}");
+        }
         // Invariant: a Spanish Windows would otherwise say "miércoles" in an English prompt.
         builder.Append(string.Create(CultureInfo.InvariantCulture, $"- Today: {now:yyyy-MM-dd} ({now:dddd})"));
         return builder.ToString();

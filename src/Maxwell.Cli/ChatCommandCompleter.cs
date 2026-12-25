@@ -44,7 +44,7 @@ internal static class ChatCommandCompleter
                 ("/switch", 0) => sessionIds(),
                 ("/switch", 1) => agents(),
                 ("/sessions", 0) => ["all"],
-                ("/permissions", 0) => ["on", "off"],
+                ("/permissions", 0) => ["on", "off", "add-dir", "remove-dir"],
                 _ => [],
             };
         }
