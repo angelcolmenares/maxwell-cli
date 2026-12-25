@@ -771,6 +771,15 @@ maxwell-cli -s session-20261225-120641-cc7182 -t -p "now step 2" --agent Writer
 - If a CI runner leaves stdin open without sending anything, add `< /dev/null` so `-t` doesn't
   wait for piped input.
 
+**An agent can start Maxwell too** - e.g. a library that hands an image to an agent with a vision
+model: `maxwell-cli --agent ImageAssistant -t -p "describe @\"$1\"" < /dev/null`. Every process
+Maxwell starts (bash, libraries, workflow steps) gets `MAXWELL_DEPTH` (1 for a top-level Maxwell's
+children) and `MAXWELL_PARENT_SESSION` (the session whose agent started it). A Maxwell started that
+way files its sessions as task sessions - out of `/sessions`, listed by `/sessions all` as
+`started by an agent of <session>` - and may not start Maxwell again: one level of delegation, so
+an agent that delegates to an agent that delegates can't loop. Deeper, chat, `work` and
+`workflow run`/`resume` exit with code 2 and say why; listing commands still work.
+
 ## Attaching files with `@`
 
 Reference any file or folder in a prompt with `@path` and Maxwell attaches it to that

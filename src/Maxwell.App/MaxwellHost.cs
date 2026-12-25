@@ -26,8 +26,26 @@ public static class MaxwellHost
         return root.Parse(args).InvokeAsync(MaxwellCommandLine.InvocationConfiguration());
     }
 
+    /// <summary>Chat, work and workflow run/resume start agents; listing commands don't.</summary>
+    internal static bool RunsAgents(MaxwellOptions options) => options.Command switch
+    {
+        MaxwellCommand.Chat or MaxwellCommand.Work => true,
+        MaxwellCommand.Workflow => options.WorkflowAction is WorkflowAction.Run or WorkflowAction.Resume,
+        _ => false,
+    };
+
     private static async Task<int> DispatchAsync(MaxwellOptions options, string toolName, ChatFrontEnd chat, CancellationToken cancellationToken)
     {
+        // Started by one of Maxwell's own agents? Then only one level deep, for anything that runs agents.
+        var nesting = NestedRun.Current;
+        if (RunsAgents(options) && nesting.Refusal() is { } refusal)
+        {
+            Console.Error.WriteLine($"{toolName}: {refusal}");
+            return 2;
+        }
+
+        nesting.PrepareChildren();
+
         // HomeDirectory = the user's home; WorkingDirectory = wherever the tool was launched from.
         var paths = new MaxwellPaths();
         var service = new MaxwellSessionService(paths) { AllowAllTools = options.AllowAll };

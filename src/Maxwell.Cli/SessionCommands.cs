@@ -146,7 +146,8 @@ internal static class SessionCommands
                 (current ? "  ← current" : string.Empty),
                 current ? ConsoleColor.Cyan : null);
             StreamRenderer.WriteLine(
-                $"      {session.SessionId}" + (session.IsTask ? "  (work / workflow)" : string.Empty) +
+                $"      {session.SessionId}" +
+                (session.ParentSessionId is { } parent ? $"  (started by an agent of {parent})" : session.IsTask ? "  (work / workflow)" : string.Empty) +
                 (session.BranchedFromSessionId is { } from ? $"  (fork of {from})" : string.Empty),
                 ConsoleColor.DarkGray);
         }
