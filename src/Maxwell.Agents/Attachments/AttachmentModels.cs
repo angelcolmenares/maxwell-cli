@@ -99,6 +99,9 @@ public sealed class AttachmentOptions
     /// </summary>
     public long? MaxImagePixels { get; init; }
 
+    /// <summary>What shrinks images over <see cref="MaxImagePixels"/>: Pillow or ImageMagick, whichever is installed.</summary>
+    public ImageResizer ImageResizer { get; init; } = ImageResizer.Default;
+
     /// <summary>Largest input file read as text or converted.</summary>
     public long MaxFileBytes { get; init; } = 50 * 1024 * 1024;
 
@@ -154,4 +157,4 @@ public sealed class AttachmentInfo
 }
 
 /// <summary>An image shrunk before it was sent: its dimensions before and after, and the bytes sent.</summary>
-public sealed record ImageResize(int OriginalWidth, int OriginalHeight, int Width, int Height, long SentBytes);
+public sealed record ImageResize(int OriginalWidth, int OriginalHeight, int Width, int Height, long SentBytes, string? Tool = null);

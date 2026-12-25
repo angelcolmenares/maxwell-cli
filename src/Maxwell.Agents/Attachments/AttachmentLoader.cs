@@ -158,17 +158,18 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         ImageResizer.Resized? resized = null;
         if (_options.MaxImagePixels is { } maxPixels)
         {
+            if (ImageHeader.Read(data) is not { } header)
+            {
+                return Fail(reference, info.Length, $"its contents aren't a PNG, JPEG, GIF, WebP or BMP image, so Maxwell can't check it against this agent's {maxPixels:N0} pixels (agents.json \"maxImagePixels\")", mediaType);
+            }
+
             try
             {
-                resized = ImageResizer.FitWithin(data, maxPixels);
+                resized = await _options.ImageResizer.FitWithinAsync(data, maxPixels, cancellationToken);
             }
-            catch (Exception ex) when (ex is TypeInitializationException or DllNotFoundException or BadImageFormatException)
+            catch (ImageResizeException ex)
             {
-                return Fail(reference, info.Length, $"this agent only takes images up to {maxPixels:N0} pixels (agents.json \"maxImagePixels\"), and on this platform ({System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}) Maxwell can't measure or shrink them: SkiaSharp's native library didn't load", mediaType);
-            }
-            catch (NotSupportedException ex)
-            {
-                return Fail(reference, info.Length, $"can't read the image to shrink it under {maxPixels:N0} pixels (agents.json \"maxImagePixels\"): {ex.Message}", mediaType);
+                return Fail(reference, info.Length, $"it's {header.Width}x{header.Height}, over this agent's {maxPixels:N0} pixels (agents.json \"maxImagePixels\"), and {ex.Message}", mediaType);
             }
         }
 
@@ -185,7 +186,7 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
             MediaType = resized?.MediaType ?? mediaType,
             Data = sent,
             SizeBytes = info.Length,
-            Resized = resized is null ? null : new ImageResize(resized.OriginalWidth, resized.OriginalHeight, resized.Width, resized.Height, sent.LongLength),
+            Resized = resized is null ? null : new ImageResize(resized.OriginalWidth, resized.OriginalHeight, resized.Width, resized.Height, sent.LongLength, resized.Tool),
         };
     }
 

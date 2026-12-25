@@ -872,13 +872,25 @@ and to the model, so it doesn't pretend to have read it. Expansion happens after
   falls over above about 1.2 megapixels, and a 1400x900 screenshot is enough. Set
   `"maxImagePixels": 1000000` on that agent and bigger images are shrunk to that many pixels
   before they're sent, keeping their proportions: `[attach] shot.png (image, 2.1 MB, reduced
-  1400x900 → 1247x801 (1.1 MB))`. A phone photo is turned upright first (its EXIF orientation),
+  1400x900 → 1247x801 with Pillow (1.1 MB))`. A phone photo is turned upright first (its EXIF orientation),
   EXIF data is dropped, and JPEG (at quality 90), PNG and WebP keep their format; GIF and BMP
   become PNG. The file on disk isn't touched. Without the setting, images go as they are. Applies
-  to every `@image` - in chat, `-t`, `work` tasks and `vision.sh`. Resizing uses
-  [SkiaSharp](https://github.com/mono/SkiaSharp), whose native library ships for Windows x64/arm64,
-  Linux x64/arm64 and macOS; elsewhere, images for an agent with `maxImagePixels` are skipped with
-  the reason.
+  to every `@image` - in chat, `-t`, `work` tasks and `vision.sh`.
+
+  Maxwell ships no image library: it shrinks with what's installed - **Python with
+  [Pillow](https://pypi.org/project/pillow/)** (`pip install Pillow`) first, then
+  **[ImageMagick](https://imagemagick.org)** (`magick`, or ImageMagick 6's `convert` outside
+  Windows). It looks for `python3`/`python` (`python`, `py -3`, `python3` on Windows); set
+  `MAXWELL_PYTHON` or `MAXWELL_MAGICK` to use a specific one. Python runs isolated (`-I`), and both
+  tools are told the image's real format, read from its first bytes, never left to guess. Images
+  within the limit don't need either. A big one when neither is installed is skipped, saying
+  what's missing:
+
+  ```
+  [attach] photo.jpg: skipped - it's 4032x3024, over this agent's 1,000,000 pixels (agents.json
+  "maxImagePixels"), and Maxwell can't shrink it: Pillow isn't installed for python (python -m pip
+  install Pillow); no ImageMagick found (tried magick). Install Pillow (pip install Pillow) or ImageMagick ...
+  ```
 - **Documents**: nothing to install for PDF, Word, PowerPoint, Excel, HTML, EPUB, notebooks and zip.
   For Outlook `.msg`, audio, and scanned PDFs (which need OCR), install an external converter - either
   [markitdown](https://github.com/microsoft/markitdown) (`pip install 'markitdown[all]'`) or the

@@ -396,7 +396,7 @@ internal sealed class StreamRenderer(string agentName)
         var detail = attachment.Kind switch
         {
             nameof(AttachmentKind.Image) => $"image, {size}" + (attachment.Resized is { } r
-                ? $", reduced {r.OriginalWidth}x{r.OriginalHeight} → {r.Width}x{r.Height} ({AttachmentLoader.FormatBytes(r.SentBytes)})"
+                ? $", reduced {r.OriginalWidth}x{r.OriginalHeight} → {r.Width}x{r.Height}{(r.Tool is { } tool ? " with " + tool : string.Empty)} ({AttachmentLoader.FormatBytes(r.SentBytes)})"
                 : string.Empty),
             nameof(AttachmentKind.Text) => $"text, {attachment.TextChars:N0} chars",
             nameof(AttachmentKind.Converted) => $"{Path.GetExtension(attachment.Path).TrimStart('.').ToUpperInvariant()} → markdown" +
