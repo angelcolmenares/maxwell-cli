@@ -128,6 +128,9 @@ public sealed class MaxwellSessionService
     /// </summary>
     public IPermissionPrompt? PermissionPrompt { get; set; }
 
+    /// <summary>Asks for the password of a protected PDF attached with @ (the interactive chat); null: nothing asks.</summary>
+    public IPasswordPrompt? PasswordPrompt { get; set; }
+
     /// <summary>
     /// <c>--allow-all</c>: new sessions start with <see cref="PermissionPolicy.AllowAll"/> on - nothing is
     /// asked; deny rules still apply.
@@ -719,7 +722,7 @@ public sealed class MaxwellSessionService
 
         // One file at a time, announcing each first: a UI shows "converting report.pdf..." while
         // the (possibly slow) load runs, i.e. while the caller waits for the next event.
-        var loader = new AttachmentLoader(session.AttachmentOptions);
+        var loader = new AttachmentLoader(session.AttachmentOptions, PasswordPrompt);
         List<LoadedAttachment> attachments = [];
         foreach (var reference in parsed.References)
         {

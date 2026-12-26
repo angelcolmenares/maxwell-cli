@@ -29,11 +29,19 @@ internal sealed partial class PdfConverter : IDocumentConverter
         PdfDocument document;
         try
         {
-            document = PdfDocument.Open(input, new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true });
+            var options = new ParsingOptions { UseLenientParsing = true, SkipMissingFonts = true };
+            if (context.Password is { } password)
+            {
+                options.Password = password;
+            }
+
+            document = PdfDocument.Open(input, options);
         }
         catch (PdfDocumentEncryptedException ex)
         {
-            throw new DocumentConversionException($"{context.FileName} is password-protected", ex);
+            throw context.Password is null
+                ? new DocumentPasswordException($"{context.FileName} is password-protected", passwordGiven: false, ex)
+                : new DocumentPasswordException($"wrong password for {context.FileName}", passwordGiven: true, ex);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

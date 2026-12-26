@@ -27,6 +27,9 @@ internal sealed class ChatState(MaxwellSessionService service, ActiveSession ses
         // permission rules don't settle are asked - both through this renderer.
         Service.LibraryApprover = new ConsoleLibraryApprover(Renderer);
         Service.PermissionPrompt = new ConsolePermissionPrompt(Renderer);
+
+        // A protected PDF attached with @ asks for its password - only here, in the interactive chat.
+        Service.PasswordPrompt = new ConsolePasswordPrompt(Renderer);
     }
 }
 

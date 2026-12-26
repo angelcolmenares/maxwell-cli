@@ -16,7 +16,7 @@ namespace Maxwell.Agents.Attachments;
 /// - directories → a file listing;
 /// - anything else → try the external converter, otherwise <see cref="AttachmentKind.Failed"/>.
 /// </summary>
-public sealed class AttachmentLoader(AttachmentOptions? options = null)
+public sealed class AttachmentLoader(AttachmentOptions? options = null, IPasswordPrompt? passwordPrompt = null)
 {
     private readonly AttachmentOptions _options = options ?? new AttachmentOptions();
 
@@ -202,7 +202,11 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null)
         string markdown;
         try
         {
-            markdown = await _options.Converters.ConvertFileAsync(reference.FullPath, cancellationToken);
+            markdown = await DocumentPasswords.ConvertAsync(_options.Converters, reference.FullPath, reference.DisplayPath, passwordPrompt, cancellationToken);
+        }
+        catch (DocumentPasswordException ex)
+        {
+            return Fail(reference, info.Length, ex.Message, mediaType); // an external converter can't open it either
         }
         catch (DocumentConversionException ex)
         {

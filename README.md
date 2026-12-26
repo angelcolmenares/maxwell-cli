@@ -915,6 +915,29 @@ The `[attach]` line says which converter ran: `(DOCX → markdown, 309 chars)` f
 `(MSG → markdown via markitdown, ...)` for an external one. When a built-in converter can't read a
 file (damaged, or an unusual variant), the external tool gets a try before the file is skipped.
 
+**Password-protected PDFs.** A PDF with only a permissions password (it opens, but copying or
+printing is restricted) is read normally. One with an open password needs it:
+
+```
+you> summarize @contrato.pdf
+  🔒 contrato.pdf is password-protected.
+    Password (Enter to skip): ••••••
+  [attach] contrato.pdf (PDF → markdown, 12,480 chars)
+```
+
+- **In the chat** Maxwell asks, with the input hidden. A wrong password asks again, up to 3
+  tries; Enter or Esc skips the file. A password that worked is kept in memory for that file while
+  Maxwell runs, so attaching it again - or the agent's `read` on it - doesn't ask again.
+- **Where nothing can ask** (`-t`, `work`, workflows, a Maxwell started by an agent), set
+  `MAXWELL_PDF_PASSWORD`. It's tried first in the chat too. Maxwell reads it at startup and removes
+  it from its environment, so the processes it starts - an agent's `bash`, a nested Maxwell - don't
+  inherit it. Without it, the file is skipped and the model is told why.
+- **The password itself** goes only to the PDF reader: never to the model, and never into the
+  session, the command history or the conversion cache. The `read` tool has no password parameter,
+  because one would pass through the model. The decrypted **text**, though, is an attachment like
+  any other: it's sent to the model and saved in the session file (below), so it's no longer protected
+  there. It is never kept in the conversion cache.
+
 The transcript in `{sessionId}.json` records which files were attached to each turn; the
 image bytes and converted text themselves are part of the serialized session, so a resumed
 session still "sees" them (and big attachments make that file correspondingly bigger).

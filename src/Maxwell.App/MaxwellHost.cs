@@ -37,6 +37,8 @@ public static class MaxwellHost
     private static async Task<int> DispatchAsync(MaxwellOptions options, string toolName, ChatFrontEnd chat, CancellationToken cancellationToken)
     {
         // Started by one of Maxwell's own agents? Then only one level deep, for anything that runs agents.
+        // Before anything can start a process: children (an agent's bash) mustn't inherit the PDF password.
+        Maxwell.Agents.Attachments.DocumentPasswords.CaptureEnvironment();
         var nesting = NestedRun.Current;
         if (RunsAgents(options) && nesting.Refusal() is { } refusal)
         {

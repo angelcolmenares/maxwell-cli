@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text;
+using Maxwell.Agents.Attachments;
 using Maxwell.Conversion;
 
 namespace Maxwell.Agents.Tools;
@@ -60,7 +61,10 @@ public sealed class ReadFileTool(string rootDirectory, DocumentConverters? conve
             var extension = Path.GetExtension(fullPath);
             if (_converters.TryGet(extension, out _))
             {
-                var markdown = await _converters.ConvertFileAsync(fullPath, cancellationToken, complete: true);
+                // A protected PDF opens with a password typed for it earlier in this chat, or MAXWELL_PDF_PASSWORD;
+                // the tool never takes one (it would pass through the model and into the session).
+                var markdown = await DocumentPasswords.ConvertAsync(
+                    _converters, fullPath, ToolPaths.Display(rootDirectory, fullPath), prompt: null, cancellationToken, complete: true);
                 lines = markdown.TrimEnd('\n').Split('\n');
                 convertedFrom = extension.TrimStart('.').ToUpperInvariant();
             }
