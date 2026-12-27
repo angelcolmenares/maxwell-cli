@@ -1021,11 +1021,39 @@ maxwell-cli libraries trust deploy.sh  # approve the current version
 On Windows, `.sh` libraries run with Git for Windows' bash, found the same way as for the
 `bash` tool (see [Build and run](#build-and-run)).
 
+**Progress.** While `run_library` runs, the chat shows only its name and elapsed time, unless the
+library reports what it's doing. A stderr line that starts with `::progress::` is shown at once
+under the running call, and left out of the report the model gets. `::progress-success::` and
+`::progress-failure::` show it in green or red. Maxwell sets `MAXWELL_PROGRESS=1` for the library
+when the lines will be shown, so a script can stay quiet in a plain terminal:
+
+```bash
+progress() { [ "${MAXWELL_PROGRESS:-}" = 1 ] && echo "::progress$1:: $2" >&2; return 0; }
+progress "" "downloading 3 reports"
+progress "-success" "1/3 enero.pdf (2s)"
+```
+
+```
+    │ asking ImageAssistant about 3 images, one at a time
+    │ 1/3 fotos/a.jpg (4s): 2 cats: one on the sofa, one at the window.
+    │ 2/3 fotos/b.jpg: Service request failed. Status: 500
+  ⠼ run_library  vision.sh  9s
+```
+
+The built-in libraries all report this way: `vision.sh` one line per image, with the start of its
+answer; `resize-images.sh` and `convert-docs.sh` one line per file.
+
 ### The `vision.sh` library
 
-Maxwell ships one library, copied to `~/.maxwell/scripts/vision.sh` the first time it runs (once:
-edit or delete it freely - it isn't put back; to get a fresh copy, delete the file and its line in
-`~/.maxwell/seeded-libraries.txt`). It lets an agent that can't see images - or shouldn't spend its
+Maxwell ships a few libraries in `~/.maxwell/scripts/`: `vision.sh`, and
+[`resize-images.sh`](#resizing-images-image-resize-resize-and-resize-imagessh) and
+[`convert-docs.sh`](#converting-documents-to-markdown-convert-convert-and-convert-docssh) below.
+They're copied the first time Maxwell runs, and **updated by newer versions of Maxwell as long as
+you haven't changed them**: `~/.maxwell/seeded-libraries.txt` records the hash of the version
+Maxwell wrote. Once you edit one, it's yours and is never overwritten. One you delete isn't put
+back. To go back to Maxwell's version, delete the file and its line in `seeded-libraries.txt`.
+
+`vision.sh` lets an agent that can't see images - or shouldn't spend its
 context on them - ask an agent that can:
 
 ```bash

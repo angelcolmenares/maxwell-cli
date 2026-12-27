@@ -39,7 +39,8 @@ public sealed class LibraryTools(
     string workingDirectory,
     LibraryTrustStore trust,
     Func<ILibraryApprover?> approver,
-    Func<LibraryCatalog>? reload = null)
+    Func<LibraryCatalog>? reload = null,
+    Action<StreamEvent>? publish = null)
 {
     private LibraryCatalog _catalog = catalog;
 
@@ -174,7 +175,9 @@ public sealed class LibraryTools(
             }
         }
 
-        return await LibraryRunner.RunAsync(library, args, workingDirectory, input, timeoutSeconds, cancellationToken);
+        // The library's ::progress:: lines, live under the running call - what vision.sh is looking at.
+        Action<string, ToolProgressKind>? progress = publish is null ? null : (message, kind) => publish(new ToolProgress("run_library", message, kind));
+        return await LibraryRunner.RunAsync(library, args, workingDirectory, input, timeoutSeconds, cancellationToken, progress);
     }
 
     /// <summary>Null when the library may run; otherwise the message for the model.</summary>

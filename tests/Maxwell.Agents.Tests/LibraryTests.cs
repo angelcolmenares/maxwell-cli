@@ -196,6 +196,35 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public async Task Progress_lines_go_to_the_user_live_not_to_the_model()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var library = WriteLibrary(_home, "steps.sh", """
+            echo "::progress:: starting ($MAXWELL_PROGRESS)" >&2
+            echo "result one"
+            echo "::progress-success:: 1/2 done" >&2
+            echo "a real warning" >&2
+            echo "::progress-failure:: 2/2 broke" >&2
+            """);
+
+        var seen = new List<(string, ToolProgressKind)>();
+        var report = await LibraryRunner.RunAsync(library, [], _root, null, null, CancellationToken.None, (message, kind) => seen.Add((message, kind)));
+
+        Assert.Equal([("starting (1)", ToolProgressKind.Info), ("1/2 done", ToolProgressKind.Success), ("2/2 broke", ToolProgressKind.Failure)], seen);
+        Assert.Contains("--- stderr ---\na real warning", report.ReplaceLineEndings("\n"));
+        Assert.DoesNotContain("::progress", report);
+
+        // Nobody to show them to: still left out, and MAXWELL_PROGRESS isn't set.
+        var quiet = await LibraryRunner.RunAsync(library, [], _root, null, null, CancellationToken.None);
+        Assert.DoesNotContain("::progress", quiet);
+        Assert.Contains("result one", quiet);
+    }
+
+    [Fact]
     public async Task Kills_a_script_that_runs_past_its_timeout()
     {
         if (OperatingSystem.IsWindows())

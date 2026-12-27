@@ -42,6 +42,19 @@ normalize() {
   esac
 }
 
+# Progress for the user, shown live under run_library in Maxwell (MAXWELL_PROGRESS=1); not seen by the model.
+progress() {
+  [ "${MAXWELL_PROGRESS:-}" = 1 ] && printf '::progress%s:: %s\n' "$1" "$2" >&2
+  return 0
+}
+
+# The first line of an answer, short enough for one progress line.
+gist() {
+  local first="${1%%$'\n'*}"
+  [ ${#first} -gt 90 ] && first="${first:0:87}..."
+  printf '%s' "$first"
+}
+
 is_image() { [[ "$1" =~ \.(png|jpe?g|gif|webp|bmp)$ ]]; }
 
 agent="${MAXWELL_VISION_AGENT:-ImageAssistant}"
@@ -108,7 +121,8 @@ if [ -z "${MAXWELL_CLI:-}" ] && ! command -v maxwell-cli >/dev/null 2>&1; then
 fi
 
 errors="$(mktemp)"
-trap 'rm -f "$errors"' EXIT
+answer_file="$(mktemp)"
+trap 'rm -f "$errors" "$answer_file"' EXIT
 
 preamble="You are answering for another agent that can't see these images, so answer the question directly and concretely, from what you see.
 
@@ -154,15 +168,34 @@ if [ $together -eq 1 ]; then
     prompt+="Image to examine: @\"$image\""$'\n'
   done
   echo "### ${#images[@]} images together"
-  ask "$prompt"
+  progress "" "asking $agent about ${#images[@]} images together"
+  started=$SECONDS
+  ask "$prompt" >"$answer_file" # not in a subshell: ask sets last_error
   code=$?
+  cat "$answer_file"
+  if [ $code -eq 0 ]; then
+    progress "-success" "done ($((SECONDS - started))s): $(gist "$(cat "$answer_file")")"
+  else
+    progress "-failure" "failed: $(gist "$last_error")"
+  fi
   [ $code -eq 2 ] || [ $code -eq 130 ] && finish 2
   [ $code -eq 0 ] || failed=1
 else
+  total=${#images[@]}
+  n=0
+  progress "" "asking $agent about $total image$([ $total -eq 1 ] || echo s), one at a time"
   for image in "${images[@]}"; do
+    n=$((n + 1))
     echo "### $image"
-    ask "$preamble"$'\n'"$references""Image to examine: @\"$image\""
+    started=$SECONDS
+    ask "$preamble"$'\n'"$references""Image to examine: @\"$image\"" >"$answer_file" # not in a subshell: ask sets last_error
     code=$?
+    cat "$answer_file"
+    if [ $code -eq 0 ]; then
+      progress "-success" "$n/$total $image ($((SECONDS - started))s): $(gist "$(cat "$answer_file")")"
+    else
+      progress "-failure" "$n/$total $image: $(gist "$last_error")"
+    fi
     if [ $code -ne 0 ]; then
       failed=1
       # Exit code 2 (nested too deep, a usage error) or 130 (cancelled) won't

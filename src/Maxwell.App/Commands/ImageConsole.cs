@@ -24,6 +24,7 @@ public static class ImageConsole
                 };
                 Console.WriteLine(indent + item);
                 Console.ResetColor();
+                LibraryProgress.Report(item.ToString(), item.Status == ImageBatchStatus.Failed);
             }, cancellationToken);
 
             Console.WriteLine(indent + result.Summary());

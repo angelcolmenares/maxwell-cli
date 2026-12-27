@@ -29,6 +29,7 @@ public static class DocumentConsole
                 };
                 Console.WriteLine(indent + item);
                 Console.ResetColor();
+                LibraryProgress.Report(item.ToString(), item.Status == DocumentBatchStatus.Failed);
             }, cancellationToken);
 
             Console.WriteLine(indent + result.Summary());
