@@ -123,10 +123,31 @@ public sealed class MaxwellCommandLineTests
     [InlineData("--max-tasks", "3")]                // work only
     [InlineData("--session")]                       // missing the id
     [InlineData("chat")]                            // unknown command
+    [InlineData("image", "resize", "fotos")]        // no size
+    [InlineData("image", "resize", "--max-side", "10", "--width", "5", "fotos")] // two sizes
+    [InlineData("image", "resize", "--max-side", "0", "fotos")]
+    [InlineData("image", "resize", "--max-side", "10")] // no path
+    [InlineData("image", "resize", "--max-side", "10", "--quality", "101", "fotos")]
+    [InlineData("image", "resize", "--max-side", "10", "--format", "tiff", "fotos")]
     public void Rejects_what_makes_no_sense(params string[] args)
     {
         var result = Create(out _).Parse(args);
         Assert.NotEmpty(result.Errors);
+    }
+
+    [Fact]
+    public async Task Image_resize_carries_the_whole_request()
+    {
+        var options = await Run("image", "resize", "--width", "800", "-o", "web", "--format", "jpeg", "-q", "80", "-r", "--overwrite", "a.png", "fotos");
+
+        Assert.Equal(MaxwellCommand.Image, options.Command);
+        var request = options.ImageResize!;
+        Assert.Equal(["a.png", "fotos"], request.Sources);
+        Assert.Equal((Maxwell.Agents.Images.ResizeLimit.Width, 800L, "web"), (request.Limit, request.Size, request.OutputDirectory));
+        Assert.Equal((Maxwell.Agents.Attachments.ImageFormat.Jpeg, 80, true, true), (request.Format, request.Quality, request.Recursive, request.Overwrite));
+
+        var defaults = (await Run("image", "resize", "--max-side", "1600", "fotos")).ImageResize!;
+        Assert.Equal((Maxwell.Agents.Images.ResizeLimit.MaxSide, 1600L, null, null, 90, false), (defaults.Limit, defaults.Size, defaults.OutputDirectory, defaults.Format, defaults.Quality, defaults.Recursive));
     }
 
     private static async Task<MaxwellOptions> Run(params string[] args)

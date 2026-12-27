@@ -1,5 +1,7 @@
 using Maxwell.Agents;
 using Maxwell.Agents.Models;
+using Maxwell.App;
+using Maxwell.App.Commands;
 using Maxwell.App.Rendering;
 
 namespace Maxwell.Cli;
@@ -82,6 +84,10 @@ internal static class SessionCommands
                     await AgentAsync(chat, arguments);
                     return true;
 
+                case "/resize":
+                    await ResizeAsync(input.TrimStart()["/resize".Length..]);
+                    return true;
+
                 default:
                     return false;
             }
@@ -91,6 +97,33 @@ internal static class SessionCommands
             StreamRenderer.WriteLine($"  ✗ {ex.Message}", ConsoleColor.Red);
             return true;
         }
+    }
+
+    /// <summary>
+    /// <c>/resize --max-side 1600 fotos</c>: <c>maxwell-cli image resize</c> right here - same options, same
+    /// output - without a turn: the model isn't involved, and no tokens are spent.
+    /// </summary>
+    private static async Task ResizeAsync(string arguments)
+    {
+        var parsed = MaxwellCommandLine
+            .Create("Maxwell", (options, cancellationToken) => options.ImageResize is { } request
+                ? ImageConsole.ResizeAsync(request, cancellationToken, indent: "  ")
+                : Task.FromResult(2))
+            .Parse(["image", "resize", .. System.CommandLine.Parsing.CommandLineParser.SplitCommandLine(arguments)]);
+
+        // In the chat, a mistake gets its message and a pointer, not the whole help.
+        if (parsed.Errors.Count > 0)
+        {
+            foreach (var error in parsed.Errors)
+            {
+                StreamRenderer.WriteLine($"  ✗ {error.Message}", ConsoleColor.Red);
+            }
+
+            StreamRenderer.WriteLine("  usage: /resize (--max-side | --max-pixels | --width | --height) <n> [-o <folder>] [--format jpg|png|webp] [-r] <path>...  (/resize --help)", ConsoleColor.DarkGray);
+            return;
+        }
+
+        await parsed.InvokeAsync(MaxwellCommandLine.InvocationConfiguration());
     }
 
     private static void Help()
@@ -105,6 +138,7 @@ internal static class SessionCommands
             ("/context", "how full the model's context is"),
             ("/compact", "summarize older turns to free context"),
             ("/permissions [on|off]", "the rules for bash/write/edit, or stop/resume asking"),
+            ("/resize <size> <paths>", "resize images into another folder, no model involved (/resize --help)"),
             ("/verbose", "show each tool's output (toggle)"),
             ("/markdown", "format answers as markdown (toggle)"),
             ("/exit", "save and quit (also /quit, /q, exit, Ctrl+D)"),

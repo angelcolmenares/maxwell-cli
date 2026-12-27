@@ -47,8 +47,19 @@ public sealed class VisionLibraryTests : IDisposable
     {
         Directory.CreateDirectory(_paths.HomeScriptsDir);
         File.WriteAllText(Vision, "# mine\n");
-        Assert.Empty(new BuiltInLibrarySeeder(_paths).Seed());
+        Assert.DoesNotContain("vision.sh", new BuiltInLibrarySeeder(_paths).Seed());
         Assert.Equal("# mine\n", File.ReadAllText(Vision));
+    }
+
+    [Fact]
+    public void Resize_images_ships_too()
+    {
+        Assert.Contains("resize-images.sh", new BuiltInLibrarySeeder(_paths).Seed());
+        var library = LibraryCatalog.Load(_paths).Find("resize-images.sh", out var problem);
+        Assert.Null(problem);
+        Assert.Equal(LibraryScope.Home, library!.Scope);
+        Assert.Contains("--max-side", library.Instructions);
+        Assert.DoesNotContain("\r", File.ReadAllText(Path.Combine(_paths.HomeScriptsDir, "resize-images.sh")));
     }
 
     [Theory]

@@ -12,8 +12,12 @@ internal static class ChatCommandCompleter
 {
     public static readonly IReadOnlyList<string> Commands =
     [
-        "agent", "compact", "context", "exit", "fork", "help", "markdown", "new", "permissions", "quit", "sessions", "switch", "verbose",
+        "agent", "compact", "context", "exit", "fork", "help", "markdown", "new", "permissions", "quit", "resize", "sessions", "switch", "verbose",
     ];
+
+    // /resize's options; its paths complete like @ paths (the attachment completer takes over).
+    private static readonly string[] ResizeOptions =
+        ["--max-side", "--max-pixels", "--width", "--height", "--out", "--format", "--quality", "--recursive", "--overwrite", "--help"];
 
     public static PathCompletion? Complete(string line, int cursor, Func<IEnumerable<string>> agents, Func<IEnumerable<string>> sessionIds)
     {
@@ -45,6 +49,7 @@ internal static class ChatCommandCompleter
                 ("/switch", 1) => agents(),
                 ("/sessions", 0) => ["all"],
                 ("/permissions", 0) => ["on", "off", "add-dir", "remove-dir"],
+                ("/resize", _) when typed.StartsWith('-') => ResizeOptions,
                 _ => [],
             };
         }

@@ -718,6 +718,7 @@ between them - and hand one to another agent - without leaving:
 | `/switch <n\|id> [agent]` | Open another session: by its number in the last `/sessions`, its id, or the end of its id (`3722eb`). With an agent, that agent continues it. The last exchange is shown to pick the thread up. |
 | `/fork [agent]` | Copy this conversation into a new session and continue there - with this agent, or another to try a different approach. The original is unchanged. |
 | `/agent [name]` | Show this session's agent (model, connection) and the others; with a name, that agent continues this session. |
+| `/resize <size> <path>...` | Resize images into another folder right here, no model involved - see [resizing images](#resizing-images-image-resize-resize-and-resize-imagessh). |
 
 ```
 you> /agent Writer
@@ -1054,6 +1055,51 @@ reference image to every request, labelled as what or who to look for.
 - **"Is X in the photo?"** The model only knows X from the reference image, and general vision
   models aren't face recognition systems: treat the answers as a filter, not proof. Some models
   (Claude, for one) won't identify people by their faces at all.
+
+### Resizing images: `image resize`, `/resize` and `resize-images.sh`
+
+Resizing a folder of photos doesn't need a model - and the model never needs to see them. Maxwell
+does it itself, three ways with the same options and the same output:
+
+```bash
+maxwell-cli image resize --max-side 1600 fotos                  # → fotos-resized/, next to fotos
+maxwell-cli image resize --width 800 --format webp -o web/ -r galeria/
+maxwell-cli image resize --max-pixels 1000000 -q 80 -o out/ a.png b.jpg
+```
+
+- **`maxwell-cli image resize`** from a terminal or a script;
+- **`/resize ...`** in the chat - right away, without a turn: no model, no tokens. `/resize --help`
+  lists the options; Tab completes them and the paths;
+- **`resize-images.sh`**, a library Maxwell installs in `~/.maxwell/scripts/` like `vision.sh`, so an
+  agent finds it in its catalog ("make web versions of the photos in fotos/") and runs it without
+  asking. It gets back only the lines below, never the pixels.
+
+```
+fotos/playa.jpg  3024x4032 → 1200x1600  (3.2 MB → 412 KB)
+fotos/logo.png  800x600  (copied: already fits)
+fotos/vieja.bmp  2000x2000 → 1600x1600  (11.4 MB → 310 KB, BMP → PNG)
+fotos/falsa.jpg  skipped: not a PNG, JPEG, GIF, WebP or BMP image
+3 resized, 1 copied, 1 skipped, 0 failed → fotos-resized/ (1 other file ignored) - with Pillow
+```
+
+- **Size**, one of: `--max-side N` (the longer side; the usual one), `--max-pixels N` (in all, like
+  `maxImagePixels`), `--width N` or `--height N` (as displayed - a phone photo's EXIF rotation counts).
+  Proportions are kept, images are never enlarged, and one that already fits is copied as it is, so
+  the new folder is complete.
+- **Format**: kept by default (a GIF or BMP that needs resizing becomes PNG); `--format jpg|png|webp`
+  converts every image, transparency over white for JPEG. `-q` sets JPEG/WebP quality (default 90).
+- **Folders**: the images directly in them; `-r` all below, with the subfolders repeated in the output.
+  Other files are ignored (counted in the summary); a file named like an image that isn't one is
+  reported.
+- **The originals are never touched**: `--out` (default `<folder>-resized`, next to a single folder;
+  required otherwise) can't be a source folder, an existing file is skipped unless `--overwrite`,
+  and a source image is never replaced even then. Resized images are turned upright and lose their
+  metadata (GPS, camera) except the color profile; copied ones are byte-for-byte the originals.
+- **Tools**: the same as for [`maxImagePixels`](#attaching-files-with-) - Python with Pillow, else
+  ImageMagick. Without either, nothing is written and the message says what to install. Images are
+  processed up to 4 at a time.
+- **Exit codes**: `0` no image failed, `1` some did (their lines say why), `2` a usage error or no
+  tool, `130` canceled.
 
 ### LibrarySmith
 

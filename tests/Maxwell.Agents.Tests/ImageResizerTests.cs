@@ -155,21 +155,21 @@ public sealed class ImageResizerTests(ImageSamples samples) : IClassFixture<Imag
     [Theory]
     [InlineData("shot.jpg", ImageFormat.Jpeg, 1400, 900)]
     [InlineData("progressive.jpg", ImageFormat.Jpeg, 1400, 900)]
-    [InlineData("orientation-6.jpg", ImageFormat.Jpeg, 400, 200)] // EXIF before the frame header; stored size
+    [InlineData("orientation-6.jpg", ImageFormat.Jpeg, 400, 200, 6)] // EXIF before the frame header; stored size
     [InlineData("shot.png", ImageFormat.Png, 1400, 900)]
     [InlineData("lossy.webp", ImageFormat.Webp, 1200, 1200)]
     [InlineData("lossless.webp", ImageFormat.Webp, 1200, 1200)]
     [InlineData("alpha.webp", ImageFormat.Webp, 1200, 1200)]
     [InlineData("shot.gif", ImageFormat.Gif, 1200, 1200)]
     [InlineData("shot.bmp", ImageFormat.Bmp, 1200, 1200)]
-    public void The_header_gives_the_format_and_size(string file, ImageFormat format, int width, int height)
+    public void The_header_gives_the_format_and_size(string file, ImageFormat format, int width, int height, int orientation = 1)
     {
         if (!samples.Available)
         {
             return;
         }
 
-        Assert.Equal(new ImageHeader(format, width, height), ImageHeader.Read(samples[file]));
+        Assert.Equal(new ImageHeader(format, width, height, orientation), ImageHeader.Read(samples[file]));
     }
 
     [Fact]
@@ -215,7 +215,7 @@ public sealed class ImageResizerTests(ImageSamples samples) : IClassFixture<Imag
 
         Assert.Equal((mediaType, 1400, 900, tool), (resized.MediaType, resized.OriginalWidth, resized.OriginalHeight, resized.Tool));
         Assert.Equal((1247, 801), (resized.Width, resized.Height)); // never over the limit, however a tool rounds
-        Assert.Equal(new ImageHeader(ImageHeader.Read(resized.Data)!.Format, resized.Width, resized.Height), ImageHeader.Read(resized.Data));
+        Assert.Equal((resized.Width, resized.Height), (ImageHeader.Read(resized.Data)!.Width, ImageHeader.Read(resized.Data)!.Height));
         Assert.Equal([0, 1, 2, 3], samples.Colors(resized.Data, (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)));
     }
 
@@ -358,7 +358,7 @@ public sealed class ImageResizerTests(ImageSamples samples) : IClassFixture<Imag
         var noTools = new ImageResizer([new Command("no-such-python-for-maxwell")], [new Command("no-such-magick-for-maxwell")]);
         var loaded = await Load("big.png", BigPng(), 1_000_000, noTools);
         Assert.Equal(AttachmentKind.Failed, loaded.Kind);
-        Assert.StartsWith("it's 2000x2000, over this agent's 1,000,000 pixels (agents.json \"maxImagePixels\"), and Maxwell can't shrink it", loaded.Error);
+        Assert.StartsWith("it's 2000x2000, over this agent's 1,000,000 pixels (agents.json \"maxImagePixels\"), and Maxwell can't resize it", loaded.Error);
 
         loaded = await Load("fake.png", "MZ - not an image"u8.ToArray(), 1_000_000, noTools);
         Assert.Equal(AttachmentKind.Failed, loaded.Kind);

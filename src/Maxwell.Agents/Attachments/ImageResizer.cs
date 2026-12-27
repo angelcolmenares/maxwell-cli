@@ -63,6 +63,7 @@ public sealed class ImageResizer
 
     /// <summary>
     /// The image shrunk to fit <paramref name="maxPixels"/>, or null when it already fits (send it as it is).
+    /// JPEG stays JPEG and WebP stays WebP; everything else becomes PNG.
     /// </summary>
     /// <exception cref="ImageResizeException">It doesn't fit and couldn't be shrunk; the message says why.</exception>
     public async Task<Resized?> FitWithinAsync(byte[] data, long maxPixels, CancellationToken cancellationToken = default)
@@ -73,16 +74,41 @@ public sealed class ImageResizer
             return null;
         }
 
-        var tools = await _tools.Value.WaitAsync(cancellationToken);
-        if (tools.Pillow is null && tools.Magick is null)
+        var (width, height) = TargetSize(header.Width, header.Height, maxPixels);
+        return await ResizeAsync(data, header, width, height, DefaultOutput(header.Format), quality: 90, cancellationToken);
+    }
+
+    /// <summary>What an image is written as when no format is asked for: JPEG and WebP stay; GIF and BMP become PNG.</summary>
+    public static ImageFormat DefaultOutput(ImageFormat input) => input switch
+    {
+        ImageFormat.Jpeg => ImageFormat.Jpeg,
+        ImageFormat.Webp => ImageFormat.Webp,
+        _ => ImageFormat.Png,
+    };
+
+    /// <summary>
+    /// Writes the image at <paramref name="width"/> x <paramref name="height"/> - its size <em>as stored</em>,
+    /// before the EXIF orientation turns it upright - as <paramref name="output"/> (JPEG, PNG or WebP;
+    /// transparency over white for JPEG). Pillow first, then ImageMagick.
+    /// </summary>
+    /// <exception cref="ImageResizeException">No tool, or every tool failed; the message says why.</exception>
+    public async Task<Resized> ResizeAsync(byte[] data, ImageHeader header, int width, int height, ImageFormat output, int quality, CancellationToken cancellationToken = default)
+    {
+        if (output is not (ImageFormat.Jpeg or ImageFormat.Png or ImageFormat.Webp))
         {
-            throw new ImageResizeException(
-                $"Maxwell can't shrink it: {tools.PythonNote}; {tools.MagickNote}. Install Pillow (pip install Pillow) " +
-                $"or ImageMagick - or point {PythonVariable} / {MagickVariable} at one");
+            throw new ArgumentOutOfRangeException(nameof(output), output, "JPEG, PNG or WebP");
         }
 
+        if (await MissingToolsAsync(cancellationToken) is { } missing)
+        {
+            throw new ImageResizeException("Maxwell can't resize it: " + missing);
+        }
+
+        var tools = await _tools.Value.WaitAsync(cancellationToken);
+
+        var job = new Job(header, width, height, output, quality);
         var failures = new List<string>();
-        foreach (var (tool, name, run) in new (Command?, string, Func<Command, ImageHeader, byte[], long, CancellationToken, Task<byte[]>>)[]
+        foreach (var (tool, name, run) in new (Command?, string, Func<Command, Job, byte[], CancellationToken, Task<byte[]>>)[]
                  {
                      (tools.Pillow, "Pillow", RunPillowAsync),
                      (tools.Magick, "ImageMagick", RunMagickAsync),
@@ -95,15 +121,9 @@ public sealed class ImageResizer
 
             try
             {
-                var output = await run(tool, header, data, maxPixels, cancellationToken);
-                var result = ImageHeader.Read(output) ?? throw new ImageResizeException("it didn't write an image");
-                var (width, height) = (header.Width, header.Height);
-                if (width != height && result.Width != result.Height && (width > height) != (result.Width > result.Height))
-                {
-                    (width, height) = (height, width); // turned upright: report the original as displayed
-                }
-
-                return new Resized(output, MediaTypeOf(result.Format), width, height, result.Width, result.Height, name);
+                var written = await run(tool, job, data, cancellationToken);
+                var result = ImageHeader.Read(written) ?? throw new ImageResizeException("it didn't write an image");
+                return new Resized(written, MediaTypeOf(result.Format), header.UprightWidth, header.UprightHeight, result.Width, result.Height, name);
             }
             catch (ImageResizeException ex)
             {
@@ -111,10 +131,21 @@ public sealed class ImageResizer
             }
         }
 
-        throw new ImageResizeException("shrinking it failed - " + string.Join("; ", failures));
+        throw new ImageResizeException("resizing it failed - " + string.Join("; ", failures));
     }
 
-    private static string MediaTypeOf(ImageFormat format) => format switch
+    /// <summary>Null when Pillow or ImageMagick is there; otherwise what's missing and how to install it.</summary>
+    public async Task<string?> MissingToolsAsync(CancellationToken cancellationToken = default)
+    {
+        var tools = await _tools.Value.WaitAsync(cancellationToken);
+        return tools.Pillow is null && tools.Magick is null
+            ? $"{tools.PythonNote}; {tools.MagickNote}. Install Pillow (pip install Pillow) or ImageMagick - or point {PythonVariable} / {MagickVariable} at one"
+            : null;
+    }
+
+    private sealed record Job(ImageHeader Header, int Width, int Height, ImageFormat Output, int Quality);
+
+    public static string MediaTypeOf(ImageFormat format) => format switch
     {
         ImageFormat.Jpeg => "image/jpeg",
         ImageFormat.Webp => "image/webp",
@@ -123,28 +154,42 @@ public sealed class ImageResizer
         _ => "image/png",
     };
 
+    private static string Invariant(int value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     // ---- Pillow --------------------------------------------------------------------------------
 
     private const string PillowProbe = "import PIL, PIL.Image, PIL.ImageOps; print('maxwell-pillow', PIL.__version__)";
 
-    /// <summary>argv: pixel limit, input format (PNG, JPEG, GIF, WEBP, BMP). Image on stdin, result on stdout.</summary>
+    /// <summary>
+    /// argv: width, height (as stored), input format (PNG, JPEG, GIF, WEBP, BMP), output format (JPEG, PNG,
+    /// WEBP), quality. Image on stdin, result on stdout. Resized as stored, then turned upright by the
+    /// EXIF orientation - like ImageMagick below, so both give the same size.
+    /// </summary>
     private const string PillowScript = """
         import io, sys
-        from PIL import Image, ImageOps
-        limit, fmt = int(sys.argv[1]), sys.argv[2]
+        from PIL import Image
+        w, h, fmt, out, quality = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4], int(sys.argv[5])
         im = Image.open(io.BytesIO(sys.stdin.buffer.read()), formats=[fmt])
         icc = im.info.get("icc_profile")
-        im = ImageOps.exif_transpose(im)
-        w, h = im.size
-        scale = (limit / (w * h)) ** 0.5
-        size = (max(1, int(w * scale)), max(1, int(h * scale)))
-        out = {"JPEG": "JPEG", "WEBP": "WEBP"}.get(fmt, "PNG")
-        if out == "JPEG" and im.mode not in ("RGB", "L"):
-            im = im.convert("RGB")
-        elif im.mode in ("P", "1"):
+        orientation = im.getexif().get(0x0112, 1)
+        if im.mode in ("P", "1", "PA"):
             im = im.convert("RGBA")
-        im = im.resize(size, Image.LANCZOS)
-        options = {"quality": 90} if out in ("JPEG", "WEBP") else {}
+        elif im.mode == "CMYK" and out != "JPEG":
+            im = im.convert("RGB")
+        if im.size != (w, h):
+            im = im.resize((w, h), Image.LANCZOS)
+        T = getattr(Image, "Transpose", Image)
+        turn = {2: T.FLIP_LEFT_RIGHT, 3: T.ROTATE_180, 4: T.FLIP_TOP_BOTTOM, 5: T.TRANSPOSE,
+                6: T.ROTATE_270, 7: T.TRANSVERSE, 8: T.ROTATE_90}.get(orientation)
+        if turn is not None:
+            im = im.transpose(turn)
+        if out == "JPEG" and im.mode in ("RGBA", "LA"):
+            background = Image.new("RGB", im.size, (255, 255, 255))
+            background.paste(im.convert("RGBA"), mask=im.convert("RGBA").getchannel("A"))
+            im = background
+        elif out == "JPEG" and im.mode not in ("RGB", "L", "CMYK"):
+            im = im.convert("RGB")
+        options = {"quality": quality} if out in ("JPEG", "WEBP") else {}
         if icc:
             options["icc_profile"] = icc
         buffer = io.BytesIO()
@@ -152,34 +197,34 @@ public sealed class ImageResizer
         sys.stdout.buffer.write(buffer.getvalue())
         """;
 
-    private static Task<byte[]> RunPillowAsync(Command python, ImageHeader header, byte[] data, long maxPixels, CancellationToken cancellationToken) =>
-        RunToolAsync(python, ["-I", "-c", PillowScript, maxPixels.ToString(System.Globalization.CultureInfo.InvariantCulture), header.Format.ToString().ToUpperInvariant()], data, cancellationToken);
+    private static Task<byte[]> RunPillowAsync(Command python, Job job, byte[] data, CancellationToken cancellationToken) =>
+        RunToolAsync(
+            python,
+            ["-I", "-c", PillowScript, Invariant(job.Width), Invariant(job.Height), job.Header.Format.ToString().ToUpperInvariant(), job.Output.ToString().ToUpperInvariant(), Invariant(job.Quality)],
+            data,
+            cancellationToken);
 
     // ---- ImageMagick ---------------------------------------------------------------------------
 
-    private static Task<byte[]> RunMagickAsync(Command magick, ImageHeader header, byte[] data, long maxPixels, CancellationToken cancellationToken)
+    private static Task<byte[]> RunMagickAsync(Command magick, Job job, byte[] data, CancellationToken cancellationToken)
     {
-        var input = header.Format switch
+        var input = job.Header.Format switch
         {
             ImageFormat.Gif => "gif:-[0]",
-            _ => header.Format.ToString().ToLowerInvariant() + ":-",
-        };
-        var output = header.Format switch
-        {
-            ImageFormat.Jpeg => "jpeg:-",
-            ImageFormat.Webp => "webp:-",
-            _ => "png:-",
+            _ => job.Header.Format.ToString().ToLowerInvariant() + ":-",
         };
 
-        // The exact size, computed here: ImageMagick's own area limit (N@) rounds up and can go a few pixels over.
-        // Resized as stored, then turned upright (the orientation survives the resize), so the size doesn't
-        // depend on the EXIF. +profile drops every profile but the color one.
-        var (width, height) = TargetSize(header.Width, header.Height, maxPixels);
-        return RunToolAsync(
-            magick,
-            [input, "-resize", $"{width}x{height}!", "-auto-orient", "+profile", "!icc,*", "-quality", "90", output],
-            data,
-            cancellationToken);
+        // The exact size, computed by Maxwell: ImageMagick's own area limit (N@) rounds up and can go a few
+        // pixels over. Resized as stored, then turned upright (the orientation survives the resize).
+        // +profile drops every profile but the color one.
+        List<string> arguments = [input, "-resize", $"{job.Width}x{job.Height}!", "-auto-orient"];
+        if (job.Output == ImageFormat.Jpeg)
+        {
+            arguments.AddRange(["-background", "white", "-alpha", "remove", "-alpha", "off"]);
+        }
+
+        arguments.AddRange(["+profile", "!icc,*", "-quality", Invariant(job.Quality), job.Output.ToString().ToLowerInvariant() + ":-"]);
+        return RunToolAsync(magick, [.. arguments], data, cancellationToken);
     }
 
     /// <summary>The largest size with the same proportions and at most <paramref name="maxPixels"/> pixels.</summary>
