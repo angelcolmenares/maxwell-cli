@@ -718,6 +718,7 @@ between them - and hand one to another agent - without leaving:
 | `/switch <n\|id> [agent]` | Open another session: by its number in the last `/sessions`, its id, or the end of its id (`3722eb`). With an agent, that agent continues it. The last exchange is shown to pick the thread up. |
 | `/fork [agent]` | Copy this conversation into a new session and continue there - with this agent, or another to try a different approach. The original is unchanged. |
 | `/agent [name]` | Show this session's agent (model, connection) and the others; with a name, that agent continues this session. |
+| `/convert <path>...` | Convert documents to Markdown files right here, no model involved - see [converting documents](#converting-documents-to-markdown-convert-convert-and-convert-docssh). |
 | `/resize <size> <path>...` | Resize images into another folder right here, no model involved - see [resizing images](#resizing-images-image-resize-resize-and-resize-imagessh). |
 
 ```
@@ -1100,6 +1101,52 @@ fotos/falsa.jpg  skipped: not a PNG, JPEG, GIF, WebP or BMP image
   processed up to 4 at a time.
 - **Exit codes**: `0` no image failed, `1` some did (their lines say why), `2` a usage error or no
   tool, `130` canceled.
+
+### Converting documents to Markdown: `convert`, `/convert` and `convert-docs.sh`
+
+The converters that read `@` attachments can also write Markdown files - once, so agents can `grep`
+a folder of PDFs and `read` them without converting again:
+
+```bash
+maxwell-cli convert docs                      # → docs-md/, next to docs
+maxwell-cli convert docs/informe.pdf          # → docs/informe.pdf.md, next to it
+maxwell-cli convert -r -o knowledge/ contracts/ manuals/
+```
+
+Like [image resizing](#resizing-images-image-resize-resize-and-resize-imagessh), three ways with
+the same options: `maxwell-cli convert`; `/convert` in the chat, with no model and no tokens; and
+`convert-docs.sh`, a library in `~/.maxwell/scripts/` that agents find in their catalog.
+
+```
+docs/deck.pptx  → docs-md/deck.pptx.md  (3 slides, 273 chars, 0.2s)
+docs/informe.pdf  → docs-md/informe.pdf.md  (12 pages, 48,210 chars, 1.2s)
+docs/contrato.pdf  up to date
+docs/escaneado.pdf  failed: no page has readable text ...
+2 converted, 1 up to date, 0 skipped, 1 failed → docs-md/ (3 other files ignored)
+```
+
+- **Formats:** every one `@` converts (PDF, Word, PowerPoint, Excel, HTML, EPUB, notebooks, zip),
+  and `.msg`, audio and scanned PDFs with markitdown installed. Plain text, Markdown and images
+  aren't converted, and are counted as ignored.
+- **In full:** a sheet becomes every one of its rows. An attachment shows only the first and last
+  rows, so that one sheet can't fill the context.
+- **Names:** `informe.pdf` becomes `informe.pdf.md`. Keeping the original extension means two
+  documents never produce the same file, and you can still see what each `.md` came from.
+- **Where:** `<folder>-md`, next to a single folder; next to each document when only files are
+  given; or `--out`. `-r` includes subfolders and repeats them in the output.
+- **Only what changed:** a `.md` newer than its document is `up to date` and left alone, so
+  running it again converts only the documents that changed since. `--overwrite` converts
+  everything. A `.md` is replaced when its document changes, so edit a copy, not the generated file.
+- **Password-protected PDFs:** `/convert` asks for the password, as `@` does.
+  `maxwell-cli convert` uses `MAXWELL_PDF_PASSWORD`. In `convert-docs.sh` such a PDF fails, because
+  agents' processes don't get the password, and the line says to use `/convert`. A PDF opened with
+  its password is marked on its line and in the summary, since its `.md` isn't protected. Its
+  text still never goes into the conversion cache.
+- **The documents are never touched.** The output folder can't be a source folder. Up to 4
+  documents are converted at a time (one at a time in the chat, so a password prompt doesn't get
+  mixed with the output).
+- **Exit codes:** `0` none failed; `1` some did (their lines say why); `2` a usage error; `130`
+  canceled.
 
 ### LibrarySmith
 

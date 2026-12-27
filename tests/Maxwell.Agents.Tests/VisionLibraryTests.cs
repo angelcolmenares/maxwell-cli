@@ -52,6 +52,16 @@ public sealed class VisionLibraryTests : IDisposable
     }
 
     [Fact]
+    public void Convert_docs_ships_too()
+    {
+        Assert.Contains("convert-docs.sh", new BuiltInLibrarySeeder(_paths).Seed());
+        var library = LibraryCatalog.Load(_paths).Find("convert-docs.sh", out var problem);
+        Assert.Null(problem);
+        Assert.Equal(LibraryScope.Home, library!.Scope);
+        Assert.Contains("informe.pdf.md", library.Instructions);
+    }
+
+    [Fact]
     public void Resize_images_ships_too()
     {
         Assert.Contains("resize-images.sh", new BuiltInLibrarySeeder(_paths).Seed());

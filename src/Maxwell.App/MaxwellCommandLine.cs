@@ -16,6 +16,9 @@ public enum MaxwellCommand
 
     /// <summary><c>image resize</c>: images into another folder, without any model.</summary>
     Image,
+
+    /// <summary><c>convert</c>: documents to Markdown files, without any model.</summary>
+    Convert,
 }
 
 /// <summary>What <c>maxwell-cli workflow ...</c> does.</summary>
@@ -77,6 +80,9 @@ public sealed record MaxwellOptions
     /// <summary>Image resize: what to resize, how, and where.</summary>
     public Maxwell.Agents.Images.ImageBatchRequest? ImageResize { get; init; }
 
+    /// <summary>Convert: which documents, and where their Markdown goes.</summary>
+    public Maxwell.Agents.Documents.DocumentBatchRequest? Convert { get; init; }
+
     // Shared, so two options without inputs are equal (records compare members by reference).
     private static readonly IReadOnlyDictionary<string, string> NoInputs = new Dictionary<string, string>();
 }
@@ -90,6 +96,7 @@ public sealed record MaxwellOptions
 ///   {tool} tasks
 ///   {tool} libraries [trust &lt;name&gt;]
 ///   {tool} workflow list | trust &lt;name&gt; | run &lt;name&gt; [-i k=v]... | resume &lt;run-id&gt; [--from &lt;step&gt;] | runs | show &lt;run-id&gt;
+///   {tool} convert [-o &lt;folder&gt;] [-r] [--overwrite] &lt;path&gt;...
 ///   {tool} image resize (--max-side | --max-pixels | --width | --height) &lt;n&gt; [-o &lt;folder&gt;] [--format jpg|png|webp] [-q &lt;1-100&gt;] [-r] [--overwrite] &lt;path&gt;...
 /// </code>
 ///
@@ -202,7 +209,47 @@ public static class MaxwellCommandLine
         root.Subcommands.Add(libraries);
         root.Subcommands.Add(CreateWorkflowCommand(run));
         root.Subcommands.Add(CreateImageCommand(run));
+        root.Subcommands.Add(CreateConvertCommand(run));
         return root;
+    }
+
+    // ---- convert ----
+    private static Command CreateConvertCommand(Func<MaxwellOptions, CancellationToken, Task<int>> run)
+    {
+        var paths = new Argument<string[]>("path")
+        {
+            Description = "Documents, and folders of them (the ones directly inside; with --recursive, all below).",
+            Arity = ArgumentArity.OneOrMore,
+        };
+        var output = new Option<string?>("--out", "-o")
+        {
+            Description = "The folder for the Markdown files (created if needed). Default: <folder>-md next to a single folder; next to each document for files.",
+            HelpName = "folder",
+        };
+        var recursive = new Option<bool>("--recursive", "-r") { Description = "Folders' subfolders too, keeping their structure in the output." };
+        var overwrite = new Option<bool>("--overwrite") { Description = "Convert again what's up to date (a .md newer than its document)." };
+
+        var convert = new Command(
+            "convert",
+            "Convert documents to Markdown files - PDF, Word, PowerPoint, Excel, HTML, EPUB, notebooks, zip (.msg, audio and scanned PDFs " +
+            "with markitdown) - in full: informe.pdf → informe.pdf.md. Only what changed since the last run is converted again. The documents aren't touched.")
+        {
+            paths, output, recursive, overwrite,
+        };
+        convert.SetAction((result, cancellationToken) => run(
+            new MaxwellOptions
+            {
+                Command = MaxwellCommand.Convert,
+                Convert = new Maxwell.Agents.Documents.DocumentBatchRequest
+                {
+                    Sources = result.GetValue(paths) ?? [],
+                    OutputDirectory = result.GetValue(output),
+                    Recursive = result.GetValue(recursive),
+                    Overwrite = result.GetValue(overwrite),
+                },
+            },
+            cancellationToken));
+        return convert;
     }
 
     // ---- image resize ----

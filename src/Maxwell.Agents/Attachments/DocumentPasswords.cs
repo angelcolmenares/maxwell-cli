@@ -70,11 +70,23 @@ public static class DocumentPasswords
         CancellationToken cancellationToken,
         bool complete = false,
         string? environmentPassword = null,
+        bool useEnvironment = true) =>
+        (await ConvertWithPasswordAsync(converters, fullPath, displayPath, prompt, cancellationToken, complete, environmentPassword, useEnvironment)).Text;
+
+    /// <summary>Like <see cref="ConvertAsync"/>, also saying whether a password opened it (the text is no longer protected).</summary>
+    public static async Task<(string Text, bool Decrypted)> ConvertWithPasswordAsync(
+        DocumentConverters converters,
+        string fullPath,
+        string displayPath,
+        IPasswordPrompt? prompt,
+        CancellationToken cancellationToken,
+        bool complete = false,
+        string? environmentPassword = null,
         bool useEnvironment = true)
     {
         try
         {
-            return await converters.ConvertFileAsync(fullPath, cancellationToken, complete);
+            return (await converters.ConvertFileAsync(fullPath, cancellationToken, complete), false);
         }
         catch (DocumentPasswordException)
         {
@@ -93,7 +105,7 @@ public static class DocumentPasswords
 
             if (await TryAsync(candidate) is { } text)
             {
-                return text;
+                return (text, true);
             }
 
             wrong = true;
@@ -104,7 +116,7 @@ public static class DocumentPasswords
             throw new DocumentPasswordException(
                 wrong
                     ? $"{name} is password-protected and {EnvironmentVariable} doesn't open it"
-                    : $"{name} is password-protected: attach it in the chat, where Maxwell asks for the password, or set {EnvironmentVariable}",
+                    : $"{name} is password-protected: in the chat (@{name} or /convert) Maxwell asks for the password; elsewhere set {EnvironmentVariable}",
                 passwordGiven: wrong);
         }
 
@@ -118,7 +130,7 @@ public static class DocumentPasswords
 
             if (await TryAsync(typed) is { } text)
             {
-                return text;
+                return (text, true);
             }
 
             wrong = true;

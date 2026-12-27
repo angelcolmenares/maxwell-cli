@@ -88,6 +88,10 @@ internal static class SessionCommands
                     await ResizeAsync(input.TrimStart()["/resize".Length..]);
                     return true;
 
+                case "/convert":
+                    await ConvertAsync(chat, input.TrimStart()["/convert".Length..]);
+                    return true;
+
                 default:
                     return false;
             }
@@ -103,13 +107,32 @@ internal static class SessionCommands
     /// <c>/resize --max-side 1600 fotos</c>: <c>maxwell-cli image resize</c> right here - same options, same
     /// output - without a turn: the model isn't involved, and no tokens are spent.
     /// </summary>
-    private static async Task ResizeAsync(string arguments)
+    private static Task ResizeAsync(string arguments) =>
+        RunCommandLineAsync(
+            ["image", "resize"],
+            arguments,
+            (options, cancellationToken) => options.ImageResize is { } request ? ImageConsole.ResizeAsync(request, cancellationToken, indent: "  ") : Task.FromResult(2),
+            "/resize (--max-side | --max-pixels | --width | --height) <n> [-o <folder>] [--format jpg|png|webp] [-r] <path>...  (/resize --help)");
+
+    /// <summary>
+    /// <c>/convert docs</c>: <c>maxwell-cli convert</c> right here, without a turn. A protected PDF asks for
+    /// its password, as an @attachment does.
+    /// </summary>
+    private static Task ConvertAsync(ChatState chat, string arguments) =>
+        RunCommandLineAsync(
+            ["convert"],
+            arguments,
+            (options, cancellationToken) => options.Convert is { } request
+                ? DocumentConsole.ConvertAsync(request, new MaxwellPaths(), chat.Service.PasswordPrompt, cancellationToken, indent: "  ")
+                : Task.FromResult(2),
+            "/convert [-o <folder>] [-r] [--overwrite] <path>...  (/convert --help)");
+
+    /// <summary>A chat command that is a maxwell-cli command: the same parser, so the same options, errors and help.</summary>
+    private static async Task RunCommandLineAsync(string[] command, string arguments, Func<MaxwellOptions, CancellationToken, Task<int>> run, string usage)
     {
         var parsed = MaxwellCommandLine
-            .Create("Maxwell", (options, cancellationToken) => options.ImageResize is { } request
-                ? ImageConsole.ResizeAsync(request, cancellationToken, indent: "  ")
-                : Task.FromResult(2))
-            .Parse(["image", "resize", .. System.CommandLine.Parsing.CommandLineParser.SplitCommandLine(arguments)]);
+            .Create("Maxwell", run)
+            .Parse([.. command, .. System.CommandLine.Parsing.CommandLineParser.SplitCommandLine(arguments)]);
 
         // In the chat, a mistake gets its message and a pointer, not the whole help.
         if (parsed.Errors.Count > 0)
@@ -119,7 +142,7 @@ internal static class SessionCommands
                 StreamRenderer.WriteLine($"  ✗ {error.Message}", ConsoleColor.Red);
             }
 
-            StreamRenderer.WriteLine("  usage: /resize (--max-side | --max-pixels | --width | --height) <n> [-o <folder>] [--format jpg|png|webp] [-r] <path>...  (/resize --help)", ConsoleColor.DarkGray);
+            StreamRenderer.WriteLine("  usage: " + usage, ConsoleColor.DarkGray);
             return;
         }
 
@@ -139,6 +162,7 @@ internal static class SessionCommands
             ("/compact", "summarize older turns to free context"),
             ("/permissions [on|off]", "the rules for bash/write/edit, or stop/resume asking"),
             ("/resize <size> <paths>", "resize images into another folder, no model involved (/resize --help)"),
+            ("/convert <paths>", "convert documents to Markdown files, no model involved (/convert --help)"),
             ("/verbose", "show each tool's output (toggle)"),
             ("/markdown", "format answers as markdown (toggle)"),
             ("/exit", "save and quit (also /quit, /q, exit, Ctrl+D)"),
