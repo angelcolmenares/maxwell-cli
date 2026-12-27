@@ -54,6 +54,27 @@ internal sealed class LineEditorState(Func<string, int, PathCompletion?> complet
     public int Cursor { get; private set; }
     public IReadOnlyList<string> History => _history;
 
+    /// <summary>
+    /// Puts <paramref name="text"/> at the cursor (a paste), with a space before it when it would touch the
+    /// previous word - an @reference must start a word - and one after it.
+    /// </summary>
+    public void Insert(string text)
+    {
+        EndCompletion();
+        if (Cursor > 0 && !char.IsWhiteSpace(_text[Cursor - 1]))
+        {
+            text = " " + text;
+        }
+
+        if (Cursor == _text.Length || !char.IsWhiteSpace(_text[Cursor]))
+        {
+            text += " ";
+        }
+
+        _text.Insert(Cursor, text);
+        Cursor += text.Length;
+    }
+
     /// <summary>Clears the buffer for a new prompt (history is kept).</summary>
     public void Reset()
     {

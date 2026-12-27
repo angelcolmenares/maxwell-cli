@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Maxwell.Agents.Attachments;
+using Maxwell.App.Rendering;
 
 namespace Maxwell.Cli;
 
@@ -41,6 +42,15 @@ internal sealed class LineEditor
 
     public static bool IsInteractive => !Console.IsInputRedirected && !Console.IsOutputRedirected;
 
+    /// <summary>Alt+V: reads the clipboard; what it returns is inserted at the cursor, its message shown above the prompt.</summary>
+    public Func<PasteOutcome>? Paste { get; set; }
+
+    // Text the next prompt starts with (what /paste put there).
+    private string? _prefill;
+
+    /// <summary>The next <see cref="ReadLine"/> starts with this text, cursor at its end.</summary>
+    public void Prefill(string text) => _prefill = text;
+
     /// <summary>Queues a key typed while no prompt was showing; the next <see cref="ReadLine"/> starts with it.</summary>
     public void EnqueueTypeAhead(ConsoleKeyInfo key) => _typeAhead.Enqueue(key);
 
@@ -70,6 +80,12 @@ internal sealed class LineEditor
     {
         _state.Reset();
         StartAtCursor();
+        if (_prefill is { } prefill)
+        {
+            _prefill = null;
+            _state.Insert(prefill);
+            Draw();
+        }
 
         // While editing, Ctrl+C is a key (drop the line / exit on an empty one), not a signal that
         // kills the process. Restored before the agent runs, when Ctrl+C means "stop the turn".
@@ -90,6 +106,26 @@ internal sealed class LineEditor
         while (true)
         {
             var key = _typeAhead.TryDequeue(out var early) ? early : Console.ReadKey(intercept: true);
+
+            // Alt+V pastes images and files (the terminal's own paste, Ctrl+V, only does text).
+            // Not Ctrl+Alt+V: on Windows that's AltGr, which types characters on some layouts.
+            if (key.Key == ConsoleKey.V && key.Modifiers.HasFlag(ConsoleModifiers.Alt) && !key.Modifiers.HasFlag(ConsoleModifiers.Control) && Paste is { } paste)
+            {
+                var outcome = paste();
+                MoveCursorTo(_state.Text.Length);
+                Console.WriteLine();
+                StreamRenderer.WriteLine(outcome.Message, outcome.Color);
+                if (outcome.Insert is { } inserted)
+                {
+                    _state.Insert(inserted);
+                }
+
+                Console.Write(prompt);
+                StartAtCursor();
+                Draw();
+                continue;
+            }
+
             var result = _state.Handle(key);
 
             switch (result.Action)

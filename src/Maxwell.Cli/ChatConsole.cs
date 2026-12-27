@@ -21,8 +21,13 @@ internal static class ChatConsole
                 () => service.ListSessions().Select(s => s.SessionId))
             ?? AttachmentPathCompleter.Complete(line, cursor, workingRoot));
 
+        // Alt+V and /paste: images and files from the clipboard, as @references at the cursor.
+        var clipboard = new ClipboardPaste(workingRoot);
+        editor.Paste = () => clipboard.PasteAsync().GetAwaiter().GetResult();
+        clipboard.OfferCleanup();
+
         // The session and its renderer can change mid-chat (/new, /switch, /fork, /agent).
-        var chat = new ChatState(service, session);
+        var chat = new ChatState(service, session) { Editor = editor, Clipboard = clipboard };
         chat.Use(session);
 
         while (true)

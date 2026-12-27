@@ -12,7 +12,7 @@ internal static class ChatCommandCompleter
 {
     public static readonly IReadOnlyList<string> Commands =
     [
-        "agent", "compact", "context", "convert", "exit", "fork", "help", "markdown", "new", "permissions", "quit", "resize", "sessions", "switch", "verbose",
+        "agent", "compact", "context", "convert", "exit", "fork", "help", "markdown", "new", "paste", "permissions", "quit", "resize", "sessions", "switch", "verbose",
     ];
 
     // /resize's options; its paths complete like @ paths (the attachment completer takes over).
