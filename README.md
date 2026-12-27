@@ -718,6 +718,7 @@ between them - and hand one to another agent - without leaving:
 | `/switch <n\|id> [agent]` | Open another session: by its number in the last `/sessions`, its id, or the end of its id (`3722eb`). With an agent, that agent continues it. The last exchange is shown to pick the thread up. |
 | `/fork [agent]` | Copy this conversation into a new session and continue there - with this agent, or another to try a different approach. The original is unchanged. |
 | `/agent [name]` | Show this session's agent (model, connection) and the others; with a name, that agent continues this session. |
+| `/paste` | The clipboard's image or copied files as `@references` in the next prompt - what Alt+V does at the cursor. See [pasting](#attaching-files-with-). |
 | `/convert <path>...` | Convert documents to Markdown files right here, no model involved - see [converting documents](#converting-documents-to-markdown-convert-convert-and-convert-docssh). |
 | `/resize <size> <path>...` | Resize images into another folder right here, no model involved - see [resizing images](#resizing-images-image-resize-resize-and-resize-imagessh). |
 
@@ -830,6 +831,35 @@ is never a reference: `@`/`@@` must start a word.)
 sent as typed (no attachment, no rewriting); names with spaces switch to `"..."`. A first word
 starting with `/` is a [chat command](#sessions-and-agents-in-the-chat) when one matches
 (`/se` → `/sessions`), a path otherwise.
+
+**Pasting images and files: Alt+V** (or `/paste`). A terminal pastes only text - a screenshot in
+the clipboard never reaches the program - so Maxwell reads the clipboard itself:
+
+```
+you> ¿qué error muestra esta captura?    ← Alt+V
+  [paste] image saved to .maxwell/clipboard/paste-20261227-152301.png (1920x1080, 245.3 KB)
+you> ¿qué error muestra esta captura? @.maxwell/clipboard/paste-20261227-152301.png █
+```
+
+- **An image** (a screenshot, an image copied from a browser) is saved to
+  `.maxwell/clipboard/` in the working directory, and its `@reference` goes where the cursor is.
+  From there on it's an ordinary `@` attachment: edit around it, and the agent's
+  [`maxImagePixels`](#attaching-files-with-) applies. That folder gets a `.gitignore` of `*`, so pastes
+  never end up in a commit.
+- **Files copied in a file manager** (Ctrl+C in Explorer, Finder, Nautilus) are referenced where
+  they are, not copied: `@docs/a.pdf @"C:/Users/me/My photos/b.jpg"`.
+- **Text** is the terminal's job (Ctrl+V, Ctrl+Shift+V or right-click); Alt+V says so.
+- **`/paste`** does the same and puts the references at the start of the next prompt - for
+  terminals that keep Alt+V for themselves. macOS Terminal types `√` unless "Use Option as Meta
+  key" is on.
+- **How Maxwell reads the clipboard:** Windows PowerShell on Windows (always there); `osascript`
+  on macOS; on Linux `wl-paste` (Wayland, package wl-clipboard) or `xclip` (X11), and the
+  message says which to install. Maxwell reads the clipboard of the machine it runs on, so over
+  SSH it's not the one you're typing on, and a server without a graphical session has none.
+- **Old pastes:** an image you sent is in its session already; the file is only needed to attach it
+  again. When the chat starts and some pastes are older than 7 days, Maxwell asks:
+  `🧹 3 pasted files are older than 7 days in .maxwell/clipboard (4.1 MB). Delete them? [y/N]`.
+  If you answer no, it asks again a week later. Other files in the folder are never touched.
 
 The prompt line also supports history (Up/Down), Left/Right, Home/End (or Ctrl+A/E),
 Ctrl+Left/Right to jump words, Ctrl+W or Ctrl+Backspace to delete a word, Ctrl+U/Ctrl+K to

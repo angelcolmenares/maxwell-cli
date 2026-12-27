@@ -13,6 +13,11 @@ internal sealed class ChatState(MaxwellSessionService service, ActiveSession ses
     public ActiveSession Session { get; private set; } = session;
     public StreamRenderer Renderer { get; private set; } = null!;
 
+    /// <summary>The prompt's editor: /paste puts the references into the next prompt.</summary>
+    public LineEditor? Editor { get; init; }
+
+    public ClipboardPaste? Clipboard { get; init; }
+
     /// <summary>The last /sessions listing, so /switch 3 means its third line.</summary>
     public List<SessionSummary> Listing { get; set; } = [];
 
@@ -92,6 +97,10 @@ internal static class SessionCommands
                     await ConvertAsync(chat, input.TrimStart()["/convert".Length..]);
                     return true;
 
+                case "/paste":
+                    await PasteAsync(chat);
+                    return true;
+
                 default:
                     return false;
             }
@@ -126,6 +135,25 @@ internal static class SessionCommands
                 ? DocumentConsole.ConvertAsync(request, new MaxwellPaths(), chat.Service.PasswordPrompt, cancellationToken, indent: "  ")
                 : Task.FromResult(2),
             "/convert [-o <folder>] [-r] [--overwrite] <path>...  (/convert --help)");
+
+    /// <summary>
+    /// <c>/paste</c>: what Alt+V does, for terminals that keep Alt+V (macOS Terminal types √ unless Option
+    /// is Meta). The references start the next prompt, to write the question around them.
+    /// </summary>
+    private static async Task PasteAsync(ChatState chat)
+    {
+        if (chat.Clipboard is null)
+        {
+            return;
+        }
+
+        var outcome = await chat.Clipboard.PasteAsync();
+        StreamRenderer.WriteLine(outcome.Message, outcome.Color);
+        if (outcome.Insert is { } references)
+        {
+            chat.Editor?.Prefill(references);
+        }
+    }
 
     /// <summary>A chat command that is a maxwell-cli command: the same parser, so the same options, errors and help.</summary>
     private static async Task RunCommandLineAsync(string[] command, string arguments, Func<MaxwellOptions, CancellationToken, Task<int>> run, string usage)
@@ -163,6 +191,7 @@ internal static class SessionCommands
             ("/permissions [on|off]", "the rules for bash/write/edit, or stop/resume asking"),
             ("/resize <size> <paths>", "resize images into another folder, no model involved (/resize --help)"),
             ("/convert <paths>", "convert documents to Markdown files, no model involved (/convert --help)"),
+            ("/paste", "the clipboard's image or files as @references in the next prompt (same as Alt+V)"),
             ("/verbose", "show each tool's output (toggle)"),
             ("/markdown", "format answers as markdown (toggle)"),
             ("/exit", "save and quit (also /quit, /q, exit, Ctrl+D)"),
