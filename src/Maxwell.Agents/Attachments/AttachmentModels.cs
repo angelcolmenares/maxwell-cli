@@ -69,6 +69,9 @@ public sealed class LoadedAttachment
     /// <summary>For an image shrunk to the agent's <c>maxImagePixels</c>: the dimensions before and after; else null.</summary>
     public ImageResize? Resized { get; init; }
 
+    /// <summary>A protected PDF opened with its password: the text isn't protected any more.</summary>
+    public bool Decrypted { get; init; }
+
     /// <summary>Lightweight description for the transcript and the CLI (no bytes, no text).</summary>
     public AttachmentInfo ToInfo() => new()
     {
@@ -104,6 +107,12 @@ public sealed class AttachmentOptions
 
     /// <summary>Largest input file read as text or converted.</summary>
     public long MaxFileBytes { get; init; } = 50 * 1024 * 1024;
+
+    /// <summary>
+    /// Convert documents in full - every row of a big sheet - as <c>convert</c> does; attachments show
+    /// a sheet's first and last rows so one sheet can't fill the context.
+    /// </summary>
+    public bool Complete { get; init; }
 
     /// <summary>Inlined text (plain or converted) is cut to this many characters, so one big PDF can't fill the whole context window.</summary>
     public int MaxTextChars { get; init; } = 100_000;

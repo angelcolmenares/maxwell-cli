@@ -123,6 +123,7 @@ public sealed class MaxwellCommandLineTests
     [InlineData("--max-tasks", "3")]                // work only
     [InlineData("--session")]                       // missing the id
     [InlineData("chat")]                            // unknown command
+    [InlineData("convert")]                         // nothing to convert
     [InlineData("image", "resize", "fotos")]        // no size
     [InlineData("image", "resize", "--max-side", "10", "--width", "5", "fotos")] // two sizes
     [InlineData("image", "resize", "--max-side", "0", "fotos")]
@@ -148,6 +149,18 @@ public sealed class MaxwellCommandLineTests
 
         var defaults = (await Run("image", "resize", "--max-side", "1600", "fotos")).ImageResize!;
         Assert.Equal((Maxwell.Agents.Images.ResizeLimit.MaxSide, 1600L, null, null, 90, false), (defaults.Limit, defaults.Size, defaults.OutputDirectory, defaults.Format, defaults.Quality, defaults.Recursive));
+    }
+
+    [Fact]
+    public async Task Convert_carries_the_request()
+    {
+        var options = await Run("convert", "-r", "-o", "kb", "--overwrite", "docs", "a.pdf");
+        Assert.Equal(MaxwellCommand.Convert, options.Command);
+        Assert.Equal(["docs", "a.pdf"], options.Convert!.Sources);
+        Assert.Equal(("kb", true, true), (options.Convert.OutputDirectory, options.Convert.Recursive, options.Convert.Overwrite));
+
+        var defaults = (await Run("convert", "docs")).Convert!;
+        Assert.Equal((null, false, false), (defaults.OutputDirectory, defaults.Recursive, defaults.Overwrite));
     }
 
     private static async Task<MaxwellOptions> Run(params string[] args)

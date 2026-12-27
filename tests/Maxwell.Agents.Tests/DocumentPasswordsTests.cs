@@ -73,7 +73,7 @@ public sealed class DocumentPasswordsTests : IDisposable
         Assert.EndsWith("is password-protected and MAXWELL_PDF_PASSWORD doesn't open it", wrong.Message);
 
         var none = await Assert.ThrowsAsync<DocumentPasswordException>(() => Convert(LockedCopy(), prompt: null));
-        Assert.EndsWith("attach it in the chat, where Maxwell asks for the password, or set MAXWELL_PDF_PASSWORD", none.Message);
+        Assert.EndsWith("in the chat (@" + Path.GetFileName(none.Message.Split(' ')[0]) + " or /convert) Maxwell asks for the password; elsewhere set MAXWELL_PDF_PASSWORD", none.Message);
     }
 
     [Fact]

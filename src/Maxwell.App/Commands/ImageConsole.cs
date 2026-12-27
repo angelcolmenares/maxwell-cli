@@ -1,3 +1,4 @@
+using Maxwell.Agents.Batches;
 using Maxwell.Agents.Attachments;
 using Maxwell.Agents.Images;
 
@@ -28,7 +29,7 @@ public static class ImageConsole
             Console.WriteLine(indent + result.Summary());
             return result.Failed > 0 ? 1 : 0;
         }
-        catch (ImageBatchException ex)
+        catch (FileBatchException ex)
         {
             Console.ForegroundColor = ConsoleColor.Red;
             Console.Error.WriteLine($"{indent}image resize: {ex.Message}");

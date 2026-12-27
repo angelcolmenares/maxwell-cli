@@ -1,3 +1,4 @@
+using Maxwell.Agents.Batches;
 using Maxwell.Agents.Attachments;
 using Maxwell.Agents.Images;
 using Command = Maxwell.Agents.Attachments.ImageResizer.Command;
@@ -150,9 +151,9 @@ public sealed class ImageBatchTests : IDisposable
         Assert.Equal(1, result.Failed);
         Assert.Contains(items, i => i.Status == ImageBatchStatus.Failed && i.Detail.Contains("also becomes"));
 
-        await Assert.ThrowsAsync<ImageBatchException>(() => Run(MaxSide(100, "fotos") with { OutputDirectory = "fotos" })); // the source folder
-        await Assert.ThrowsAsync<ImageBatchException>(() => Run(MaxSide(100, "fotos/logo.png"))); // no default for files
-        await Assert.ThrowsAsync<ImageBatchException>(() => Run(MaxSide(100, "nowhere")));
+        await Assert.ThrowsAsync<FileBatchException>(() => Run(MaxSide(100, "fotos") with { OutputDirectory = "fotos" })); // the source folder
+        await Assert.ThrowsAsync<FileBatchException>(() => Run(MaxSide(100, "fotos/logo.png"))); // no default for files
+        await Assert.ThrowsAsync<FileBatchException>(() => Run(MaxSide(100, "nowhere")));
     }
 
     [Fact]
@@ -164,7 +165,7 @@ public sealed class ImageBatchTests : IDisposable
         }
 
         var none = new ImageResizer([new Command("no-such-python-for-maxwell")], [new Command("no-such-magick-for-maxwell")]);
-        var error = await Assert.ThrowsAsync<ImageBatchException>(() => Run(MaxSide(1600, "fotos"), none));
+        var error = await Assert.ThrowsAsync<FileBatchException>(() => Run(MaxSide(1600, "fotos"), none));
         Assert.StartsWith("3 images need resizing, but no Python found", error.Message);
         Assert.Contains("pip install Pillow", error.Message);
         Assert.False(Directory.Exists(Path.Combine(_root, "fotos-resized")));

@@ -200,9 +200,11 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null, IPasswor
     private async Task<LoadedAttachment> ConvertBuiltInAsync(AttachmentReference reference, FileInfo info, string mediaType, CancellationToken cancellationToken)
     {
         string markdown;
+        bool decrypted;
         try
         {
-            markdown = await DocumentPasswords.ConvertAsync(_options.Converters, reference.FullPath, reference.DisplayPath, passwordPrompt, cancellationToken);
+            (markdown, decrypted) = await DocumentPasswords.ConvertWithPasswordAsync(
+                _options.Converters, reference.FullPath, reference.DisplayPath, passwordPrompt, cancellationToken, complete: _options.Complete);
         }
         catch (DocumentPasswordException ex)
         {
@@ -219,8 +221,15 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null, IPasswor
             return Fail(reference, info.Length, "the document has no text", mediaType);
         }
 
-        return TextAttachment(reference, AttachmentKind.Converted, mediaType, markdown, info.Length, LoadedAttachment.BuiltInConverter);
+        return TextAttachment(reference, AttachmentKind.Converted, mediaType, markdown, info.Length, LoadedAttachment.BuiltInConverter, decrypted);
     }
+
+    /// <summary>
+    /// Whether <c>convert</c> turns files like this into Markdown: the built-in converters' formats and the
+    /// ones the external markitdown handles (.msg, audio...). Plain text, Markdown and images aren't.
+    /// </summary>
+    public static bool IsConvertible(string extension, DocumentConverters converters) =>
+        converters.TryGet(extension, out _) || ConvertibleTypes.ContainsKey(extension);
 
     private async Task<LoadedAttachment> ConvertExternallyAsync(
         AttachmentReference reference, FileInfo info, string mediaType, CancellationToken cancellationToken, bool quietWhenMissing = false)
@@ -399,7 +408,7 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null, IPasswor
         };
     }
 
-    private LoadedAttachment TextAttachment(AttachmentReference reference, AttachmentKind kind, string mediaType, string text, long size, string? converter = null)
+    private LoadedAttachment TextAttachment(AttachmentReference reference, AttachmentKind kind, string mediaType, string text, long size, string? converter = null, bool decrypted = false)
     {
         var truncated = text.Length > _options.MaxTextChars;
         if (truncated)
@@ -421,6 +430,7 @@ public sealed class AttachmentLoader(AttachmentOptions? options = null, IPasswor
             Truncated = truncated,
             SizeBytes = size,
             Converter = converter,
+            Decrypted = decrypted,
         };
     }
 

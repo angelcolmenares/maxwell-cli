@@ -75,6 +75,9 @@ public static class MaxwellHost
                 case MaxwellCommand.Image:
                     return await ImageConsole.ResizeAsync(options.ImageResize!, cancellationToken);
 
+                case MaxwellCommand.Convert:
+                    return await DocumentConsole.ConvertAsync(options.Convert!, paths, passwordPrompt: null, cancellationToken);
+
                 default:
                     // Read the prompt (and stdin, for -t) before anything else: a bad --file is a usage error.
                     var (start, error) = ChatStart.Compose(options, Console.IsInputRedirected ? Console.In.ReadToEnd : null);

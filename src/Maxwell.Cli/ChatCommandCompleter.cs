@@ -12,7 +12,7 @@ internal static class ChatCommandCompleter
 {
     public static readonly IReadOnlyList<string> Commands =
     [
-        "agent", "compact", "context", "exit", "fork", "help", "markdown", "new", "permissions", "quit", "resize", "sessions", "switch", "verbose",
+        "agent", "compact", "context", "convert", "exit", "fork", "help", "markdown", "new", "permissions", "quit", "resize", "sessions", "switch", "verbose",
     ];
 
     // /resize's options; its paths complete like @ paths (the attachment completer takes over).
@@ -50,6 +50,7 @@ internal static class ChatCommandCompleter
                 ("/sessions", 0) => ["all"],
                 ("/permissions", 0) => ["on", "off", "add-dir", "remove-dir"],
                 ("/resize", _) when typed.StartsWith('-') => ResizeOptions,
+                ("/convert", _) when typed.StartsWith('-') => ["--out", "--recursive", "--overwrite", "--help"],
                 _ => [],
             };
         }

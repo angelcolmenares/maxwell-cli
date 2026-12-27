@@ -1,3 +1,4 @@
+using Maxwell.Agents.Batches;
 using Maxwell.Agents.Attachments;
 
 namespace Maxwell.Agents.Images;
@@ -83,9 +84,6 @@ public sealed record ImageBatchResult(string OutputDirectory, int Resized, int C
     }
 }
 
-/// <summary>A mistake in the request itself (exit code 2): no output folder, a missing source...</summary>
-public sealed class ImageBatchException(string message) : Exception(message);
-
 /// <summary>
 /// Resizes many images into another folder, without the model ever seeing them: <c>maxwell-cli image resize</c>,
 /// the chat's <c>/resize</c>, and the <c>resize-images.sh</c> library agents use.
@@ -99,72 +97,52 @@ public sealed class ImageBatchException(string message) : Exception(message);
 public static class ImageBatch
 {
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp" };
-    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    private static readonly StringComparer PathComparer = FileBatch.PathComparer;
     private const long MaxFileBytes = 200L * 1024 * 1024;
 
-    private sealed record Plan(string SourcePath, string Display, string RelativeOutput);
-
     /// <summary>Runs the batch, reporting each image in order as it's done.</summary>
-    /// <exception cref="ImageBatchException">The request can't run (nothing was written).</exception>
+    /// <exception cref="FileBatchException">The request can't run (nothing was written).</exception>
     public static async Task<ImageBatchResult> RunAsync(ImageBatchRequest request, ImageResizer resizer, Action<ImageBatchItem> report, CancellationToken cancellationToken = default)
     {
         if (request.Size <= 0)
         {
-            throw new ImageBatchException("the size must be a positive number of pixels");
+            throw new FileBatchException("the size must be a positive number of pixels");
         }
 
         if (request.Quality is < 1 or > 100)
         {
-            throw new ImageBatchException("--quality must be from 1 to 100");
+            throw new FileBatchException("--quality must be from 1 to 100");
         }
 
         if (request.Format is { } format && format is not (ImageFormat.Jpeg or ImageFormat.Png or ImageFormat.Webp))
         {
-            throw new ImageBatchException("--format must be jpg, png or webp");
+            throw new FileBatchException("--format must be jpg, png or webp");
         }
 
-        if (request.Sources.Count == 0)
-        {
-            throw new ImageBatchException("give the images or folders to resize");
-        }
-
-        var sources = request.Sources.Select(s => Path.GetFullPath(s, request.WorkingDirectory)).ToList();
-        foreach (var (source, given) in sources.Zip(request.Sources))
-        {
-            if (!File.Exists(source) && !Directory.Exists(source))
-            {
-                throw new ImageBatchException($"not found: {given}");
-            }
-        }
-
-        var output = OutputFolder(request, sources);
-        foreach (var source in sources.Where(Directory.Exists))
-        {
-            if (PathComparer.Equals(Path.TrimEndingDirectorySeparator(source), output))
-            {
-                throw new ImageBatchException($"the output folder can't be the folder being resized ({Display(output, request.WorkingDirectory)}): give another with --out");
-            }
-        }
+        var sources = FileBatch.Resolve(request.Sources, request.WorkingDirectory, "give the images or folders to resize");
+        var output = FileBatch.OutputFolder(request.OutputDirectory, sources, request.WorkingDirectory, "-resized", filesMayStay: false)!;
+        FileBatch.CheckNotASource(output, sources, request.WorkingDirectory, "resized");
 
         // Plan: what each image becomes, before anything is written.
-        var (plans, ignored) = Collect(request, sources, output);
+        var (plans, ignored) = FileBatch.Collect(sources, request.Recursive, request.WorkingDirectory, file => ImageExtensions.Contains(Path.GetExtension(file)), output);
+        var report_ = new FileBatch.OrderedReport<ImageBatchItem>(plans.Count, report);
         var items = new ImageBatchItem?[plans.Count];
-        var work = new List<(int Index, Plan Plan, byte[] Data, ImageHeader Header, int Width, int Height, ImageFormat Output, string Target)>();
-        var copies = new List<(int Index, Plan Plan, string Target, ImageHeader Header, long Bytes)>();
+        var work = new List<(int Index, FileBatch.Source Plan, byte[] Data, ImageHeader Header, int Width, int Height, ImageFormat Output, string Target)>();
+        var copies = new List<(int Index, FileBatch.Source Plan, string Target, ImageHeader Header, long Bytes)>();
         var targets = new Dictionary<string, string>(PathComparer);
-        var sourceSet = new HashSet<string>(plans.Select(p => p.SourcePath), PathComparer);
+        var sourceSet = new HashSet<string>(plans.Select(p => p.FullPath), PathComparer);
 
         for (var i = 0; i < plans.Count; i++)
         {
             var plan = plans[i];
-            var info = new FileInfo(plan.SourcePath);
+            var info = new FileInfo(plan.FullPath);
             if (info.Length > MaxFileBytes)
             {
                 items[i] = new(plan.Display, ImageBatchStatus.Skipped, $"skipped: {AttachmentLoader.FormatBytes(info.Length)}, over the {AttachmentLoader.FormatBytes(MaxFileBytes)} limit");
                 continue;
             }
 
-            var data = await File.ReadAllBytesAsync(plan.SourcePath, cancellationToken);
+            var data = await File.ReadAllBytesAsync(plan.FullPath, cancellationToken);
             if (ImageHeader.Read(data) is not { } header)
             {
                 items[i] = new(plan.Display, ImageBatchStatus.Skipped, "skipped: not a PNG, JPEG, GIF, WebP or BMP image");
@@ -211,39 +189,24 @@ public static class ImageBatch
         string? toolsUsed = null;
         if (work.Count > 0 && await resizer.MissingToolsAsync(cancellationToken) is { } missing)
         {
-            throw new ImageBatchException($"{work.Count} image{(work.Count == 1 ? "" : "s")} need resizing, but {missing}");
+            throw new FileBatchException($"{work.Count} image{(work.Count == 1 ? "" : "s")} need resizing, but {missing}");
         }
 
         // Report in order, as soon as every earlier image is done.
-        var next = 0;
-        var gate = new object();
-        void Flush()
+        for (var i = 0; i < items.Length; i++)
         {
-            lock (gate)
+            if (items[i] is { } decided)
             {
-                while (next < items.Length && items[next] is { } ready)
-                {
-                    report(ready);
-                    next++;
-                }
+                report_.Set(i, decided);
             }
         }
 
-        void Done(int index, ImageBatchItem item)
-        {
-            lock (gate)
-            {
-                items[index] = item;
-            }
-
-            Flush();
-        }
-
-        Flush(); // what was already decided while planning (skipped, failed)
+        void Done(int index, ImageBatchItem item) => report_.Done(index, item);
+        report_.Flush(); // what was already decided while planning (skipped, failed)
         foreach (var copy in copies)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(copy.Target)!);
-            File.Copy(copy.Plan.SourcePath, copy.Target, overwrite: true);
+            File.Copy(copy.Plan.FullPath, copy.Target, overwrite: true);
             Done(copy.Index, new(copy.Plan.Display, ImageBatchStatus.Copied, $"{copy.Header.UprightWidth}x{copy.Header.UprightHeight}  (copied: already fits)"));
         }
 
@@ -282,7 +245,7 @@ public static class ImageBatch
             toolsUsed = string.Join(" and ", tools.Order());
         }
 
-        var all = items.Select(i => i!).ToList();
+        var all = report_.Items.ToList();
         return new ImageBatchResult(
             Display(output, request.WorkingDirectory) + Path.DirectorySeparatorChar,
             all.Count(i => i.Status == ImageBatchStatus.Resized),
@@ -294,75 +257,6 @@ public static class ImageBatch
             toolsUsed);
     }
 
-    private static string OutputFolder(ImageBatchRequest request, List<string> sources)
-    {
-        if (request.OutputDirectory is { Length: > 0 } given)
-        {
-            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(given, request.WorkingDirectory));
-        }
-
-        if (sources is [var only] && Directory.Exists(only))
-        {
-            var folder = Path.TrimEndingDirectorySeparator(only);
-            if (Path.GetDirectoryName(folder) is null)
-            {
-                throw new ImageBatchException("give --out: there's no folder next to a drive's root");
-            }
-
-            return folder + "-resized";
-        }
-
-        throw new ImageBatchException("give --out: the default (\"<folder>-resized\", next to it) is only for a single folder");
-    }
-
-    private static (List<Plan> Plans, int Ignored) Collect(ImageBatchRequest request, List<string> sources, string output)
-    {
-        var plans = new List<Plan>();
-        var seen = new HashSet<string>(PathComparer);
-        var ignored = 0;
-        foreach (var source in sources)
-        {
-            if (File.Exists(source))
-            {
-                if (seen.Add(source))
-                {
-                    plans.Add(new Plan(source, Display(source, request.WorkingDirectory), Path.GetFileName(source)));
-                }
-
-                continue;
-            }
-
-            var folder = Path.TrimEndingDirectorySeparator(source);
-            var files = Directory.EnumerateFiles(folder, "*", new EnumerationOptions
-            {
-                RecurseSubdirectories = request.Recursive,
-                IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
-            });
-            foreach (var file in files.Order(PathComparer))
-            {
-                // The output folder may be inside a folder resized with --recursive: don't resize the results.
-                if (IsInside(file, output))
-                {
-                    continue;
-                }
-
-                if (!ImageExtensions.Contains(Path.GetExtension(file)))
-                {
-                    ignored++;
-                    continue;
-                }
-
-                if (seen.Add(file))
-                {
-                    plans.Add(new Plan(file, Display(file, request.WorkingDirectory), Path.GetRelativePath(folder, file)));
-                }
-            }
-        }
-
-        return (plans, ignored);
-    }
-
     /// <summary>How much smaller the image must get (≥ 1: it already fits).</summary>
     internal static double Scale(ImageHeader header, ResizeLimit limit, long size) => limit switch
     {
@@ -371,9 +265,6 @@ public static class ImageBatch
         ResizeLimit.Width => (double)size / header.UprightWidth,
         _ => (double)size / header.UprightHeight,
     };
-
-    private static bool IsInside(string path, string folder) =>
-        path.StartsWith(folder + Path.DirectorySeparatorChar, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     private static string Extension(ImageFormat format) => format switch
     {
@@ -384,9 +275,5 @@ public static class ImageBatch
 
     private static string Name(ImageFormat format) => format.ToString().ToUpperInvariant();
 
-    private static string Display(string path, string workingDirectory)
-    {
-        var relative = Path.GetRelativePath(workingDirectory, path);
-        return relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) ? path : relative;
-    }
+    private static string Display(string path, string workingDirectory) => FileBatch.Display(path, workingDirectory);
 }
