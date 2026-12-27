@@ -324,7 +324,7 @@ public sealed class MaxwellSessionService
             if (libraries.BuildInstructionsSection() is { } librarySection)
             {
                 instructions = $"{instructions}\n\n{librarySection}";
-                var libraryTools = new LibraryTools(libraries, _paths.WorkingRoot, LibraryTrust, () => LibraryApprover, LoadLibraries);
+                var libraryTools = new LibraryTools(libraries, _paths.WorkingRoot, LibraryTrust, () => LibraryApprover, LoadLibraries, toolActivity.Publish);
                 coreTools.AddRange(AgentToolset.CreateLibraryTools(libraryTools));
             }
         }

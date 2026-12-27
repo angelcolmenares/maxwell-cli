@@ -29,7 +29,72 @@ public sealed class VisionLibraryTests : IDisposable
     }
 
     [Fact]
-    public void Seeding_is_a_one_time_gift()
+    public void Inside_Maxwell_it_reports_each_image_as_its_answer_comes()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Images("a.png", "b.png");
+        var (_, output) = RunVision(progress: true, "--agent", "Nobody", "q", "a.png", "b.png");
+        Assert.Contains("::progress:: asking Nobody about 2 images, one at a time", output);
+        Assert.Contains("::progress-failure:: 1/2 a.png: No agent named 'Nobody'", output);
+
+        var (_, fine) = RunVision(progress: true, "How many cats?", "a.png");
+        Assert.Contains("::progress-success:: 1/1 a.png (", fine);
+        Assert.Contains("s): agent=ImageAssistant -t prompt:", fine); // the answer's start
+
+        Assert.DoesNotContain("::progress", RunVision("How many cats?", "a.png").Output); // not outside Maxwell
+    }
+
+    [Fact]
+    public void An_untouched_library_is_updated_an_edited_one_is_not()
+    {
+        var seeded = Path.Combine(_paths.HomeMaxwellDir, "seeded-libraries.txt");
+        var seeder = new BuiltInLibrarySeeder(_paths);
+        seeder.Seed();
+        var current = File.ReadAllText(Vision);
+
+        // As if an older Maxwell had written "old version" and recorded its hash.
+        File.WriteAllText(Vision, "old version\n");
+        File.WriteAllLines(seeded, File.ReadAllLines(seeded).Select(l => l.StartsWith("vision.sh\t") ? "vision.sh\t" + BuiltInLibrarySeeder.Hash("old version\n") : l));
+        Assert.Equal(["vision.sh"], seeder.Seed());
+        Assert.Equal(current, File.ReadAllText(Vision));
+
+        // Edited since: yours.
+        File.WriteAllLines(seeded, File.ReadAllLines(seeded).Select(l => l.StartsWith("vision.sh\t") ? "vision.sh\t" + BuiltInLibrarySeeder.Hash("old version\n") : l));
+        File.WriteAllText(Vision, "old version, edited\n");
+        Assert.Empty(seeder.Seed());
+        Assert.Equal("old version, edited\n", File.ReadAllText(Vision));
+    }
+
+    [Fact]
+    public void An_install_from_before_hashes_is_updated_when_it_is_a_shipped_version()
+    {
+        // seeded-libraries.txt with names only, and vision.sh exactly as PR #31 shipped it.
+        Directory.CreateDirectory(_paths.HomeScriptsDir);
+        File.WriteAllText(Path.Combine(_paths.HomeMaxwellDir, "seeded-libraries.txt"), "vision.sh\n");
+        File.WriteAllText(Vision, ShippedVision());
+        Assert.Contains("vision.sh", new BuiltInLibrarySeeder(_paths).Seed());
+        Assert.Contains("::progress", File.ReadAllText(Vision));
+
+        // The same, edited: left alone.
+        File.WriteAllText(Path.Combine(_paths.HomeMaxwellDir, "seeded-libraries.txt"), "vision.sh\n");
+        File.WriteAllText(Vision, ShippedVision() + "# my change\n");
+        Assert.DoesNotContain("vision.sh", new BuiltInLibrarySeeder(_paths).Seed());
+        Assert.EndsWith("# my change\n", File.ReadAllText(Vision));
+    }
+
+    /// <summary>vision.sh as first shipped (its hash is one ShippedBeforeHashes knows), from git.</summary>
+    private static string ShippedVision([System.Runtime.CompilerServices.CallerFilePath] string source = "")
+    {
+        var file = Path.Combine(Path.GetDirectoryName(source)!, "Fixtures", "vision-v1.sh");
+        return File.ReadAllText(file).Replace("\r\n", "\n");
+    }
+
+    [Fact]
+    public void An_edited_or_deleted_library_is_left_alone()
     {
         var seeder = new BuiltInLibrarySeeder(_paths);
         seeder.Seed();
@@ -89,7 +154,9 @@ public sealed class VisionLibraryTests : IDisposable
     }
 
     // The script itself, with MAXWELL_CLI pointing at a stand-in that prints what it was asked.
-    private (int ExitCode, string Output) RunVision(params string[] arguments)
+    private (int ExitCode, string Output) RunVision(params string[] arguments) => RunVision(progress: false, arguments);
+
+    private (int ExitCode, string Output) RunVision(bool progress, params string[] arguments)
     {
         new BuiltInLibrarySeeder(_paths).Seed();
         Directory.CreateDirectory(_paths.WorkingRoot);
@@ -110,6 +177,14 @@ public sealed class VisionLibraryTests : IDisposable
 
         start.Environment["MAXWELL_CLI"] = fake;
         start.Environment.Remove("MAXWELL_VISION_AGENT");
+        if (progress)
+        {
+            start.Environment["MAXWELL_PROGRESS"] = "1";
+        }
+        else
+        {
+            start.Environment.Remove("MAXWELL_PROGRESS");
+        }
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
         process.WaitForExit();

@@ -48,14 +48,48 @@ public static class LibraryRunner
         return (command[0], command.Skip(1).ToList());
     }
 
+    /// <summary>Set to 1 for a library whose progress lines are shown (see <see cref="ProgressPrefix"/>).</summary>
+    public const string ProgressVariable = "MAXWELL_PROGRESS";
+
+    /// <summary>
+    /// A stderr line starting with this is progress for the user, shown live under the running
+    /// <c>run_library</c> and left out of the report the model gets: <c>::progress:: 2/5 fotos/b.jpg</c>.
+    /// <c>::progress-success::</c> and <c>::progress-failure::</c> show it green or red.
+    /// </summary>
+    public const string ProgressPrefix = "::progress";
+
+    /// <summary>A progress line's message and kind; null for any other line.</summary>
+    public static (string Message, ToolProgressKind Kind)? ParseProgress(string line)
+    {
+        if (!line.StartsWith(ProgressPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        foreach (var (marker, kind) in new[] { ("::progress::", ToolProgressKind.Info), ("::progress-success::", ToolProgressKind.Success), ("::progress-failure::", ToolProgressKind.Failure) })
+        {
+            if (line.StartsWith(marker, StringComparison.Ordinal))
+            {
+                return (line[marker.Length..].Trim(), kind);
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Runs the library and returns a report like the bash tool's: command, exit code, stdout, stderr.</summary>
+    /// <param name="progress">
+    /// Receives the library's progress lines while it runs (and sets <see cref="ProgressVariable"/> for it);
+    /// null: they're dropped. Either way they're not in the report.
+    /// </param>
     public static async Task<string> RunAsync(
         LibraryDefinition library,
         IReadOnlyList<string> arguments,
         string workingDirectory,
         string? standardInput,
         int? timeoutSeconds,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<string, ToolProgressKind>? progress = null)
     {
         var (fileName, commandArguments) = BuildCommand(library, arguments);
         var timeout = Math.Clamp(timeoutSeconds ?? library.TimeoutSeconds ?? DefaultTimeoutSeconds, 1, MaxTimeoutSeconds);
@@ -82,12 +116,33 @@ public static class LibraryRunner
         startInfo.Environment["MAXWELL_LIBRARY_DIR"] = Path.GetDirectoryName(library.FullPath);
         startInfo.Environment["MAXWELL_LIBRARY_NAME"] = library.Name;
         startInfo.Environment["PYTHONIOENCODING"] = "utf-8";
+        if (progress is not null)
+        {
+            startInfo.Environment[ProgressVariable] = "1";
+        }
 
         using var process = new Process { StartInfo = startInfo };
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
         process.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (stdout) stdout.AppendLine(e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (stderr) stderr.AppendLine(e.Data); };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is null)
+            {
+                return;
+            }
+
+            if (ParseProgress(e.Data) is { } line)
+            {
+                progress?.Invoke(line.Message, line.Kind);
+                return;
+            }
+
+            lock (stderr)
+            {
+                stderr.AppendLine(e.Data);
+            }
+        };
 
         var header = new StringBuilder();
         header.AppendLine($"$ {library.Name}{(arguments.Count > 0 ? " " + string.Join(' ', arguments.Select(Quote)) : string.Empty)}");
