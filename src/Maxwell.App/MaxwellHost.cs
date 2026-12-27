@@ -20,10 +20,14 @@ public static class MaxwellHost
     /// </summary>
     public delegate Task<int> ChatFrontEnd(MaxwellSessionService service, ActiveSession session, MaxwellPaths paths, ChatStart start, CancellationToken cancellationToken);
 
-    public static Task<int> RunAsync(string[] args, string toolName, string description, ChatFrontEnd chat)
+    public static async Task<int> RunAsync(string[] args, string toolName, string description, ChatFrontEnd chat)
     {
         var root = MaxwellCommandLine.Create(description, (options, cancellationToken) => DispatchAsync(options, toolName, chat, cancellationToken));
-        return root.Parse(args).InvokeAsync(MaxwellCommandLine.InvocationConfiguration());
+        var parsed = root.Parse(args);
+        var exitCode = await parsed.InvokeAsync(MaxwellCommandLine.InvocationConfiguration());
+
+        // Bad arguments are exit code 2, like Maxwell's own usage errors (System.CommandLine says 1).
+        return parsed.Errors.Count > 0 ? 2 : exitCode;
     }
 
     /// <summary>Chat, work and workflow run/resume start agents; listing commands don't.</summary>
@@ -67,6 +71,9 @@ public static class MaxwellHost
 
                 case MaxwellCommand.Workflow:
                     return await WorkflowConsole.RunAsync(service, options);
+
+                case MaxwellCommand.Image:
+                    return await ImageConsole.ResizeAsync(options.ImageResize!, cancellationToken);
 
                 default:
                     // Read the prompt (and stdin, for -t) before anything else: a bad --file is a usage error.

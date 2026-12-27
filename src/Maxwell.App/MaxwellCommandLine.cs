@@ -1,3 +1,5 @@
+using Maxwell.Agents.Attachments;
+using Maxwell.Agents.Images;
 using System.CommandLine;
 
 namespace Maxwell.App;
@@ -11,6 +13,9 @@ public enum MaxwellCommand
     Tasks,
     Libraries,
     Workflow,
+
+    /// <summary><c>image resize</c>: images into another folder, without any model.</summary>
+    Image,
 }
 
 /// <summary>What <c>maxwell-cli workflow ...</c> does.</summary>
@@ -69,6 +74,9 @@ public sealed record MaxwellOptions
     /// <summary>Workflow run/resume: <c>-i name=value</c> inputs.</summary>
     public IReadOnlyDictionary<string, string> Inputs { get; init; } = NoInputs;
 
+    /// <summary>Image resize: what to resize, how, and where.</summary>
+    public Maxwell.Agents.Images.ImageBatchRequest? ImageResize { get; init; }
+
     // Shared, so two options without inputs are equal (records compare members by reference).
     private static readonly IReadOnlyDictionary<string, string> NoInputs = new Dictionary<string, string>();
 }
@@ -82,6 +90,7 @@ public sealed record MaxwellOptions
 ///   {tool} tasks
 ///   {tool} libraries [trust &lt;name&gt;]
 ///   {tool} workflow list | trust &lt;name&gt; | run &lt;name&gt; [-i k=v]... | resume &lt;run-id&gt; [--from &lt;step&gt;] | runs | show &lt;run-id&gt;
+///   {tool} image resize (--max-side | --max-pixels | --width | --height) &lt;n&gt; [-o &lt;folder&gt;] [--format jpg|png|webp] [-q &lt;1-100&gt;] [-r] [--overwrite] &lt;path&gt;...
 /// </code>
 ///
 /// Each option exists only on the commands it means something for, so "--session with work"
@@ -192,7 +201,108 @@ public static class MaxwellCommandLine
         root.Subcommands.Add(tasks);
         root.Subcommands.Add(libraries);
         root.Subcommands.Add(CreateWorkflowCommand(run));
+        root.Subcommands.Add(CreateImageCommand(run));
         return root;
+    }
+
+    // ---- image resize ----
+    private static Command CreateImageCommand(Func<MaxwellOptions, CancellationToken, Task<int>> run)
+    {
+        var paths = new Argument<string[]>("path")
+        {
+            Description = "Images, and folders of images (the ones directly inside; with --recursive, all below).",
+            Arity = ArgumentArity.OneOrMore,
+        };
+        Option<long> Size(string name, string description) => new(name) { Description = description, HelpName = "n" };
+        var maxSide = Size("--max-side", "The longer side at most <n> pixels.");
+        var maxPixels = Size("--max-pixels", "At most <n> pixels in all (like agents.json \"maxImagePixels\").");
+        var width = Size("--width", "At most <n> pixels wide (as displayed: phone photos turned upright).");
+        var height = Size("--height", "At most <n> pixels high.");
+        var output = new Option<string?>("--out", "-o")
+        {
+            Description = "The folder for the new images (created if needed). Default, for a single folder: <folder>-resized next to it.",
+            HelpName = "folder",
+        };
+        var format = new Option<string?>("--format")
+        {
+            Description = "Write every image as jpg, png or webp (transparency over white for jpg). Default: keep each one's format.",
+            HelpName = "jpg|png|webp",
+        };
+        format.AcceptOnlyFromAmong("jpg", "jpeg", "png", "webp");
+        var quality = new Option<int>("--quality", "-q")
+        {
+            Description = "JPEG and WebP quality, 1-100.",
+            HelpName = "1-100",
+            DefaultValueFactory = _ => 90,
+        };
+        var recursive = new Option<bool>("--recursive", "-r") { Description = "Folders' subfolders too, keeping their structure in the output." };
+        var overwrite = new Option<bool>("--overwrite") { Description = "Replace files already in the output folder (never a source image)." };
+
+        var resize = new Command(
+            "resize",
+            "Resize images into another folder - keeping their proportions, never enlarging; images that already fit are copied. " +
+            "The originals aren't touched. Uses Python with Pillow, or ImageMagick.")
+        {
+            paths, maxSide, maxPixels, width, height, output, format, quality, recursive, overwrite,
+        };
+        var sizes = new[] { (maxSide, ResizeLimit.MaxSide), (maxPixels, ResizeLimit.MaxPixels), (width, ResizeLimit.Width), (height, ResizeLimit.Height) };
+        resize.Validators.Add(result =>
+        {
+            var given = sizes.Where(s => result.GetResult(s.Item1) is not null).ToList();
+            if (given.Count != 1)
+            {
+                result.AddError("Give one size: --max-side, --max-pixels, --width or --height.");
+            }
+        });
+        foreach (var (option, _) in sizes)
+        {
+            option.Validators.Add(o =>
+            {
+                if (o.Tokens is [var token] && long.TryParse(token.Value, out var value) && value <= 0)
+                {
+                    o.AddError($"{option.Name} must be a positive number of pixels.");
+                }
+            });
+        }
+
+        quality.Validators.Add(o =>
+        {
+            if (o.Tokens is [var token] && int.TryParse(token.Value, out var value) && value is < 1 or > 100)
+            {
+                o.AddError("--quality must be from 1 to 100.");
+            }
+        });
+
+        resize.SetAction((result, cancellationToken) =>
+        {
+            var (option, limit) = sizes.First(s => result.GetResult(s.Item1) is not null);
+            return run(
+                new MaxwellOptions
+                {
+                    Command = MaxwellCommand.Image,
+                    ImageResize = new ImageBatchRequest
+                    {
+                        Sources = result.GetValue(paths) ?? [],
+                        Limit = limit,
+                        Size = result.GetValue(option),
+                        OutputDirectory = result.GetValue(output),
+                        Format = result.GetValue(format) switch
+                        {
+                            "jpg" or "jpeg" => ImageFormat.Jpeg,
+                            "png" => ImageFormat.Png,
+                            "webp" => ImageFormat.Webp,
+                            _ => null,
+                        },
+                        Quality = result.GetValue(quality),
+                        Recursive = result.GetValue(recursive),
+                        Overwrite = result.GetValue(overwrite),
+                    },
+                },
+                cancellationToken);
+        });
+
+        var image = new Command("image", "Work with image files - no model involved.") { resize };
+        return image;
     }
 
     // ---- workflow list | trust | run | resume | runs | show ----
