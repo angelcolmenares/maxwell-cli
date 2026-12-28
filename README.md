@@ -677,13 +677,29 @@ you> and now the tests?
 
 1. First the bulky parts are trimmed: old tool output (whole files, long command output), long
    tool arguments (a file passed to `write`) and old `@file` attachments keep their first few
-   lines and a note saying how much was cut. The conversation itself isn't touched, and the latest
-   turn only if the rest isn't enough.
-2. If the context is still over half full, the model summarizes the older turns - goals, decisions,
-   facts, paths, commands and outcomes, what's pending - and the summary replaces them. The last 4
-   turns are kept word for word.
+   lines and a note saying how much was cut, and the model's "thinking" in older turns is dropped
+   (it already acted on it). The conversation itself isn't touched, and the latest turn only if the
+   rest isn't enough.
+2. If the context is still over 40% of the window (`compactTarget`), the model summarizes the
+   older turns - goals, decisions, facts, paths, commands and outcomes, what's pending - and the
+   summary replaces them. Up to 4 recent turns are kept word for word: fewer (3, 2, down to the
+   latest) when that's what reaching 40% takes, decided before the summary is asked for. When even
+   that can't reach it (the instructions and tool definitions alone are over it), all 4 stay.
 
-`/compact` does both steps right away (it always summarizes). Esc stops a compaction; the history
+**Only when it's worth it.** A compaction rewrites the start of what the model receives, so the
+server can't reuse its cached prompt: the next request is read from scratch - on a local model about
+a minute per 100k tokens, with nothing on screen. So an automatic compaction that would save less
+than 20% of the context is skipped, and the chat says why:
+
+```
+  · context left as it is: compacting would save only ≈9.4k (11%) - not worth making the server read
+    the whole prompt again; it compacts when that's worth it, or with /compact
+```
+
+It's tried again once the context has grown by another 5% of the window. Past 90% of the window, it
+compacts however little that saves.
+
+`/compact` does both steps right away (it always summarizes, worth it or not). Esc stops a compaction; the history
 is then left as it was. Only the model's view is compacted: the session file keeps the full
 transcript, and a resumed session shows where it was compacted
 (`── context compacted: … ──`).
@@ -701,7 +717,8 @@ Per agent, in `agents.json`:
 | `contextWindow` | from the server | The window in tokens. |
 | `autoCompact` | `true` | `false`: only warn; `/compact` still works. |
 | `compactAt` | `0.8` | How full (0.1-0.95) before compacting or warning. |
-| `compactKeepTurns` | `4` | Recent turns kept word for word (1-20). |
+| `compactKeepTurns` | `4` | Recent turns kept word for word (1-20), at most: fewer when reaching `compactTarget` takes it. |
+| `compactTarget` | `0.4` | How full (0.05-0.85) a compaction aims to leave the window; always at least 0.1 below `compactAt`. |
 
 The `[tokens]` lines still show each turn's and the session's total usage; a turn with tool calls
 makes several model calls, so its input total is larger than the context it used.
