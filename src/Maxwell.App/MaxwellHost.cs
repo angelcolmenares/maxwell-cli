@@ -22,12 +22,24 @@ public static class MaxwellHost
 
     public static async Task<int> RunAsync(string[] args, string toolName, string description, ChatFrontEnd chat)
     {
-        var root = MaxwellCommandLine.Create(description, (options, cancellationToken) => DispatchAsync(options, toolName, chat, cancellationToken));
-        var parsed = root.Parse(args);
-        var exitCode = await parsed.InvokeAsync(MaxwellCommandLine.InvocationConfiguration());
+        // UTF-8 while Maxwell runs (✓, →, emoji, accented answers through libraries), whatever code page the
+        // console had; put back when it exits.
+        var restoreEncoding = ConsoleEncoding.UseUtf8();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => restoreEncoding?.Invoke();
+        try
+        {
+            var root = MaxwellCommandLine.Create(description, (options, cancellationToken) => DispatchAsync(options, toolName, chat, cancellationToken));
+            var parsed = root.Parse(args);
+            var exitCode = await parsed.InvokeAsync(MaxwellCommandLine.InvocationConfiguration());
 
-        // Bad arguments are exit code 2, like Maxwell's own usage errors (System.CommandLine says 1).
-        return parsed.Errors.Count > 0 ? 2 : exitCode;
+            // Bad arguments are exit code 2, like Maxwell's own usage errors (System.CommandLine says 1).
+            return parsed.Errors.Count > 0 ? 2 : exitCode;
+        }
+        finally
+        {
+            restoreEncoding?.Invoke();
+            restoreEncoding = null;
+        }
     }
 
     /// <summary>Chat, work and workflow run/resume start agents; listing commands don't.</summary>
