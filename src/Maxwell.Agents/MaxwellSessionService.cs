@@ -562,6 +562,7 @@ public sealed class MaxwellSessionService
                                              ?? throw new InvalidOperationException("this agent has no chat client to summarize with"))
         {
             KeepTurns = session.Context.KeepTurns,
+            TargetFraction = session.Context.CompactTarget,
         };
 
         var (compacted, outcome) = await compactor.CompactAsync(

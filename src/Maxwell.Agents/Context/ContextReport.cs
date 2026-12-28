@@ -7,14 +7,20 @@ namespace Maxwell.Agents.Context;
 /// <param name="ContextWindow">The model's window in tokens, if known.</param>
 /// <param name="AutoCompact">Compact by itself when <paramref name="CompactAt"/> is reached.</param>
 /// <param name="CompactAt">Fraction of the window that triggers compaction (or the warning).</param>
-/// <param name="KeepTurns">Recent user turns kept word for word.</param>
-public sealed record ContextSettings(int? ContextWindow, bool AutoCompact = true, double CompactAt = 0.8, int KeepTurns = 4)
+/// <param name="KeepTurns">Recent user turns kept word for word, at most.</param>
+/// <param name="CompactTarget">Fraction of the window a compaction aims to leave in use (below <paramref name="CompactAt"/>).</param>
+public sealed record ContextSettings(int? ContextWindow, bool AutoCompact = true, double CompactAt = 0.8, int KeepTurns = 4, double CompactTarget = 0.4)
 {
-    public static ContextSettings From(Models.AgentConfig config, int? contextWindow) => new(
-        contextWindow,
-        config.AutoCompact ?? true,
-        Math.Clamp(config.CompactAt ?? 0.8, 0.1, 0.95),
-        Math.Clamp(config.CompactKeepTurns ?? 4, 1, 20));
+    public static ContextSettings From(Models.AgentConfig config, int? contextWindow)
+    {
+        var compactAt = Math.Clamp(config.CompactAt ?? 0.8, 0.1, 0.95);
+        return new(
+            contextWindow,
+            config.AutoCompact ?? true,
+            compactAt,
+            Math.Clamp(config.CompactKeepTurns ?? 4, 1, 20),
+            Math.Clamp(Math.Min(config.CompactTarget ?? 0.4, compactAt - 0.1), 0.05, 0.85));
+    }
 
     /// <summary>True when <paramref name="tokens"/> is at or past the compaction threshold.</summary>
     public bool IsNearlyFull(long? tokens) =>

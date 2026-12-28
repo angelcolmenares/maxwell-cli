@@ -5,8 +5,8 @@ namespace Maxwell.Agents.Context;
 /// <summary>
 /// The gentle step of compaction: shortens the bulky parts of older messages - tool results
 /// (whole files, long command output), long tool arguments (a file passed to <c>write</c>) and
-/// @file attachments - and leaves the conversation itself (what the user asked, what the agent
-/// answered) untouched. Tool calls stay paired with their results, so the history stays valid.
+/// @file attachments - drops their "thinking" (the model already acted on it), and leaves the
+/// conversation itself (what the user asked, what the agent answered) untouched. Tool calls stay paired with their results, so the history stays valid.
 ///
 /// Never mutates its input: changed messages are copies.
 /// </summary>
@@ -36,7 +36,10 @@ internal static class ContextTrimmer
 
             var trimmed = TrimMessage(message);
             changed |= !ReferenceEquals(trimmed, message);
-            result.Add(trimmed);
+            if (trimmed.Contents.Count > 0 || message.Contents.Count == 0)
+            {
+                result.Add(trimmed); // a message that was only "thinking" goes entirely
+            }
         }
 
         return (result, changed);
@@ -51,13 +54,15 @@ internal static class ContextTrimmer
 
             // A user message's first part is what they typed; later parts are @file attachments.
             var isAttachment = message.Role == ChatRole.User && i > 0;
-            var replacement = TrimContent(original, isAttachment);
+            var replacement = original is TextReasoningContent ? null : TrimContent(original, isAttachment);
             if (!ReferenceEquals(replacement, original))
             {
                 contents ??= [.. message.Contents];
-                contents[i] = replacement;
+                contents[i] = replacement!;
             }
         }
+
+        contents?.RemoveAll(content => content is null);
 
         if (contents is null)
         {

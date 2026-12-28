@@ -89,6 +89,12 @@ public sealed class AgentConfig
     public int? CompactKeepTurns { get; set; }
 
     /// <summary>
+    /// Fraction of the context window a compaction aims to leave in use (default 0.4; kept at least 0.1
+    /// below <see cref="CompactAt"/>). Fewer recent turns are kept word for word when that's what it takes.
+    /// </summary>
+    public double? CompactTarget { get; set; }
+
+    /// <summary>
     /// The longest reply, in tokens. Anthropic only (the API requires a limit): defaults to the model's
     /// own maximum, capped at 32,000.
     /// </summary>

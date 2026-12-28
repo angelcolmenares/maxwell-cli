@@ -229,6 +229,11 @@ internal sealed class StreamRenderer(string agentName)
     {
         if (!outcome.Changed)
         {
+            if (outcome.Skipped is { } why)
+            {
+                return ($"  · context left as it is: {why}", ConsoleColor.DarkGray);
+            }
+
             return outcome.Warning is { } problem
                 ? ($"  ✗ couldn't compact the context: {problem}", ConsoleColor.Yellow)
                 : ("  · nothing to compact yet: the context is all recent turns", ConsoleColor.DarkGray);

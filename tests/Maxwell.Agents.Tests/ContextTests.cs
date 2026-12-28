@@ -349,6 +349,126 @@ public sealed class ContextCompactorTests
     }
 }
 
+/// <summary>Compactions that are worth it: the thinking goes, fewer turns kept to reach the target, skipped when they'd save too little.</summary>
+public sealed class CompactionTargetTests
+{
+    private static readonly string Answer = new('a', 3000); // ≈750 tokens of conversation - not trimmable
+
+    private sealed class SummaryClient : IChatClient
+    {
+        public int Requests { get; private set; }
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Requests++;
+            await Task.Yield();
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "- what happened so far");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
+    }
+
+    private static List<ChatMessage> LongAnswers(int turns)
+    {
+        List<ChatMessage> history = [];
+        for (var t = 1; t <= turns; t++)
+        {
+            history.Add(new ChatMessage(ChatRole.User, $"question {t}"));
+            history.Add(new ChatMessage(ChatRole.Assistant, $"answer {t}: {Answer}"));
+        }
+
+        return history;
+    }
+
+    [Fact]
+    public void Old_thinking_goes_the_latest_turns_stays()
+    {
+        List<ChatMessage> history =
+        [
+            new(ChatRole.User, "q1"),
+            new(ChatRole.Assistant, [new TextReasoningContent("let me think about q1 at length"), new TextContent("a1")]),
+            new(ChatRole.Assistant, [new TextReasoningContent("only thinking")]),
+            new(ChatRole.User, "q2"),
+            new(ChatRole.Assistant, [new TextReasoningContent("thinking about q2"), new TextContent("a2")]),
+        ];
+
+        var (trimmed, changed) = ContextTrimmer.Trim(history, protectFrom: 3);
+
+        Assert.True(changed);
+        Assert.Equal(4, trimmed.Count); // the message that was only thinking is gone
+        Assert.Equal(["a1"], trimmed[1].Contents.Select(c => ((TextContent)c).Text));
+        Assert.Same(history[4], trimmed[3]); // the latest turn keeps its thinking
+    }
+
+    [Fact]
+    public async Task Fewer_turns_are_kept_when_that_is_what_reaching_the_target_takes()
+    {
+        var client = new SummaryClient();
+        var conversation = LongAnswers(8);
+        var before = ContextEstimator.Estimate(conversation); // ≈ 75% of 8,000
+
+        var (history, outcome) = await new ContextCompactor(client) { KeepTurns = 4 }
+            .CompactAsync(conversation, before, 8000, alwaysSummarize: false, default);
+
+        Assert.True(outcome.Changed);
+        Assert.Equal((6, 2), (outcome.SummarizedTurns, outcome.KeptTurns)); // 4 or 3 kept would stay over 40%
+        Assert.True(outcome.TokensAfter <= 8000 * 0.4, $"{outcome.TokensAfter}");
+        Assert.Equal(1, client.Requests); // summarized once
+        Assert.Equal("question 7", history[2].Text);
+    }
+
+    [Fact]
+    public async Task A_compaction_that_would_save_little_is_skipped_unless_the_window_is_nearly_out()
+    {
+        // The instructions and tool definitions (3,000) put the target out of reach, and the last 4 turns are all
+        // conversation: summarizing turn 1 would save next to nothing - and cost the server's prompt cache.
+        var conversation = LongAnswers(5);
+        var inUse = ContextEstimator.Estimate(conversation) + 3000;
+
+        var client = new SummaryClient();
+        var (history, outcome) = await new ContextCompactor(client).CompactAsync(conversation, inUse, 10_000, alwaysSummarize: false, default);
+        Assert.False(outcome.Changed);
+        Assert.StartsWith("compacting would save only", outcome.Skipped);
+        Assert.Equal(conversation, history);
+        Assert.Equal(0, client.Requests);
+
+        // Past 90% of the window: compacted anyway.
+        var (_, forced) = await new ContextCompactor(client).CompactAsync(conversation, inUse, (int)(inUse / 0.92), alwaysSummarize: false, default);
+        Assert.True(forced.Changed);
+        Assert.Equal(4, forced.KeptTurns); // the target is out of reach: keeping fewer would lose conversation for nothing
+
+        // /compact: always.
+        var (_, asked) = await new ContextCompactor(client).CompactAsync(conversation, inUse, 10_000, alwaysSummarize: true, default);
+        Assert.True(asked.Changed);
+    }
+
+    [Fact]
+    public void The_chat_says_why_it_left_the_context_as_it_is()
+    {
+        var (line, color) = Maxwell.App.Rendering.StreamRenderer.FormatCompaction(
+            new CompactionOutcome(false, 85_500, 85_500, 0, 0, Skipped: "compacting would save only ≈9.4k (11%) - not worth it"));
+        Assert.Equal("  · context left as it is: compacting would save only ≈9.4k (11%) - not worth it", line);
+        Assert.Equal(ConsoleColor.DarkGray, color);
+    }
+
+    [Theory]
+    [InlineData(null, null, 0.8, 0.4)]
+    [InlineData(0.65, null, 0.65, 0.4)]
+    [InlineData(0.4, null, 0.4, 0.3)] // always below compactAt
+    [InlineData(null, 0.25, 0.8, 0.25)]
+    public void The_target_comes_from_agents_json(double? compactAt, double? compactTarget, double expectedAt, double expectedTarget)
+    {
+        var settings = ContextSettings.From(new Models.AgentConfig { Name = "a", CompactAt = compactAt, CompactTarget = compactTarget }, 100_000);
+        Assert.Equal(expectedAt, settings.CompactAt, 3);
+        Assert.Equal(expectedTarget, settings.CompactTarget, 3);
+    }
+}
+
 public sealed class ContextFormatTests
 {
     [Theory]
