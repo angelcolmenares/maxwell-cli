@@ -99,10 +99,14 @@ public static class MaxwellHost
                         return 2;
                     }
 
+                    // Which session: --session, -c/-r/--new, else what this folder opens (/sessions start) - that
+                    // setting only for the interactive chat: a script's -t starts a new one unless told otherwise.
+                    var interactive = !start.SingleTurn && !Console.IsInputRedirected && !Console.IsOutputRedirected && !NestedRun.Current.IsNested;
+                    var sessionId = options.SessionId ?? ChooseSession(service, options.Start, interactive);
+
                     // The first chat in a folder with no default agent: which one, from now on (asked only
-                    // where someone can answer, and only with more than one to choose from).
-                    if (options.AgentName is null && options.SessionId is null && !start.SingleTurn
-                        && !Console.IsInputRedirected && !Console.IsOutputRedirected && !NestedRun.Current.IsNested
+                    // where someone can answer, only for a new session, and only with more than one to choose from).
+                    if (options.AgentName is null && sessionId is null && interactive
                         && service.GetProjectDefaultAgent() is null && service.DefaultAgentChoices() is { Count: > 1 } choices)
                     {
                         if (AgentPicker.Choose(choices, "This folder has no default agent yet. Which one should Maxwell use here?") is { } chosen)
@@ -120,7 +124,7 @@ public static class MaxwellHost
 
                     var session = await service.ResolveAsync(new SessionResolutionRequest
                     {
-                        SessionId = options.SessionId,
+                        SessionId = sessionId,
                         AgentName = options.AgentName,
                     });
 
@@ -142,6 +146,42 @@ public static class MaxwellHost
             Console.ResetColor();
             return 1;
         }
+    }
+
+    /// <summary>The session to open for -c, -r, --new or the folder's /sessions start; null: a new one.</summary>
+    private static string? ChooseSession(MaxwellSessionService service, SessionStart? asked, bool interactive)
+    {
+        var mode = asked ?? (interactive
+            ? service.GetProjectStartWith() switch
+            {
+                Maxwell.Agents.Models.StartModes.Last => SessionStart.Last,
+                Maxwell.Agents.Models.StartModes.Ask => SessionStart.Ask,
+                _ => SessionStart.New,
+            }
+            : SessionStart.New);
+        if (mode == SessionStart.New)
+        {
+            return null;
+        }
+
+        var recent = service.RecentChats();
+        if (recent.Count == 0)
+        {
+            // On stderr: with -c -t, stdout is the answer alone.
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Error.WriteLine("  no chat to continue in this folder yet: starting a new one");
+            Console.ResetColor();
+            return null;
+        }
+
+        if (mode == SessionStart.Last || !interactive)
+        {
+            return recent[0].SessionId;
+        }
+
+        var chosen = SessionPicker.Choose(recent, service.CountTurns);
+        Console.WriteLine();
+        return chosen;
     }
 
     private static void WriteLine(string text, ConsoleColor color)

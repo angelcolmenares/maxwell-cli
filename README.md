@@ -63,6 +63,8 @@ To use it as the `maxwell-cli` command from any directory, per the spec:
 dotnet pack src/Maxwell.Cli -c Release
 dotnet tool install --global --add-source src/Maxwell.Cli/nupkg maxwell-cli
 maxwell-cli
+maxwell-cli -c                                  # continue this folder's latest chat
+maxwell-cli -r                                  # choose one of the recent chats to continue
 maxwell-cli --session 121313
 maxwell-cli --session 121313 --agent MyAgent   # MyAgent continues that conversation (see Sessions)
 maxwell-cli --agent MyAgent                     # otherwise: this folder's default agent (asked the first time)
@@ -731,6 +733,7 @@ between them - and hand one to another agent - without leaving:
 | Command | What it does |
 |---|---|
 | `/sessions` | Your chats in this project, most recent first, numbered (agent, turns, when; `← current`). `/sessions all` also lists the ones `work` and workflow steps ran. |
+| `/sessions start [new\|last\|ask]` | What `maxwell-cli` alone opens in this folder - see [which session opens](#which-session-opens). |
 | `/new [agent]` | Start a new, empty session, with this agent or another. |
 | `/switch <n\|id> [agent]` | Open another session: by its number in the last `/sessions`, its id, or the end of its id (`3722eb`). With an agent, that agent continues it. The last exchange is shown to pick the thread up. |
 | `/fork [agent]` | Copy this conversation into a new session and continue there - with this agent, or another to try a different approach. The original is unchanged. |
@@ -747,6 +750,33 @@ you> /agent Writer
 you> turn the analysis above into a one-page summary
 Writer> ...
 ```
+
+### Which session opens
+
+`maxwell-cli` alone starts a new session. To pick up where you left off:
+
+- **`-c` / `--continue`** opens this folder's latest chat. The sessions of `work`, workflows and
+  agents' own runs don't count, the same ones `/sessions` leaves out. It continues with that
+  session's agent; `-c --agent Coder` hands it to another. It works with `-t` too:
+  `maxwell-cli -c -t -p "what's left?"`. If there's no chat yet, it starts a new one and says so.
+- **`-r` / `--resume`** lists the recent chats (title, agent, turns, when) to choose one. Enter
+  takes the latest and Esc starts a new session:
+
+  ```
+    Recent chats in this folder:
+       1. arreglar el buscador de cuerpos celestes      Coder      12 turns  10 min ago
+       2. convertir los PDF de contratos                Maxwell     3 turns  yesterday
+    [1-2, Enter = 1, Esc = new session] ›
+  ```
+
+- **`/sessions start new|last|ask`**, in the chat, sets what `maxwell-cli` alone opens in this
+  folder: a new chat (the default), the latest (like `-c`), or the list (like `-r`). It's saved
+  with the folder's default agent in `~/.maxwell/projects/{ProjectId}/settings.json`. A flag always
+  wins (`--session`, `-c`, `-r`, or `--new` for a new session), and `-t` follows only flags, so a
+  script never lands in an old conversation by surprise. Only one of `--session`, `-c`, `-r` and
+  `--new` can be given, and `-r` can't go with `-t`.
+
+The folder's default agent (below) is asked about only when a new session starts.
 
 ### Each folder's default agent
 

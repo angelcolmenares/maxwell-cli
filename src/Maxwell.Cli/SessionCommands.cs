@@ -64,9 +64,15 @@ internal static class SessionCommands
                     return true;
 
                 case "/sessions":
+                    if (arguments is ["start", ..])
+                    {
+                        StartWith(chat, arguments.Length > 1 ? arguments[1] : null);
+                        return true;
+                    }
+
                     if (arguments is not ([] or ["all"]))
                     {
-                        StreamRenderer.WriteLine("  usage: /sessions [all]", ConsoleColor.Yellow);
+                        StreamRenderer.WriteLine("  usage: /sessions [all] | /sessions start [new|last|ask]", ConsoleColor.Yellow);
                         return true;
                     }
 
@@ -182,6 +188,7 @@ internal static class SessionCommands
         (string Command, string What)[] commands =
         [
             ("/sessions [all]", "your chats here, most recent first (numbered for /switch); all: every one, with work's"),
+            ("/sessions start [new|last|ask]", "what maxwell-cli alone opens in this folder: a new chat, the latest, or the list"),
             ("/new [agent]", "start a new, empty session - with this agent or another"),
             ("/switch <n|id> [agent]", "open another session; with an agent, that agent continues it"),
             ("/fork [agent]", "copy this conversation into a new session and continue there"),
@@ -203,6 +210,36 @@ internal static class SessionCommands
         }
 
         StreamRenderer.WriteLine("  Tab completes commands, agent names and session ids.", ConsoleColor.DarkGray);
+    }
+
+    /// <summary>
+    /// <c>/sessions start [new|last|ask]</c>: what <c>maxwell-cli</c> alone opens in this folder. -c, -r, --new
+    /// and --session always win; -t follows only them.
+    /// </summary>
+    private static void StartWith(ChatState chat, string? mode)
+    {
+        if (mode is null)
+        {
+            StreamRenderer.WriteLine($"  maxwell-cli alone opens: {Describe(chat.Service.GetProjectStartWith())}", null);
+            StreamRenderer.WriteLine("  /sessions start new | last | ask changes it; -c, -r and --new choose for one run", ConsoleColor.DarkGray);
+            return;
+        }
+
+        if (!StartModes.All.Contains(mode.ToLowerInvariant()))
+        {
+            StreamRenderer.WriteLine("  usage: /sessions start new|last|ask", ConsoleColor.Yellow);
+            return;
+        }
+
+        chat.Service.SetProjectStartWith(mode);
+        StreamRenderer.WriteLine($"  ✓ maxwell-cli alone now opens {Describe(mode.ToLowerInvariant())} in this folder", ConsoleColor.Cyan);
+
+        static string Describe(string start) => start switch
+        {
+            StartModes.Last => "the latest chat (like -c)",
+            StartModes.Ask => "the list of recent chats (like -r)",
+            _ => "a new chat",
+        };
     }
 
     private static void ListSessions(ChatState chat, bool all)

@@ -202,11 +202,38 @@ public sealed class MaxwellSessionService
         var projectId = GetProjectId();
         var settings = LoadProjectSettings(projectId);
         settings.DefaultAgent = agent.Name;
+        SaveProjectSettings(projectId, settings);
+        return agent.Name;
+    }
+
+    private void SaveProjectSettings(string projectId, ProjectSettings settings)
+    {
         var file = _paths.GetProjectSettingsFile(projectId);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(settings, SettingsJson));
-        return agent.Name;
     }
+
+    /// <summary>What <c>maxwell-cli</c> alone opens in this folder: new (also when unset or unknown), last or ask.</summary>
+    public string GetProjectStartWith() =>
+        LoadProjectSettings(GetProjectId()).StartWith?.ToLowerInvariant() is { } mode && StartModes.All.Contains(mode) ? mode : StartModes.New;
+
+    public void SetProjectStartWith(string mode)
+    {
+        mode = mode.ToLowerInvariant();
+        if (!StartModes.All.Contains(mode))
+        {
+            throw new ArgumentException($"'{mode}' isn't new, last or ask", nameof(mode));
+        }
+
+        var projectId = GetProjectId();
+        var settings = LoadProjectSettings(projectId);
+        settings.StartWith = mode;
+        SaveProjectSettings(projectId, settings);
+    }
+
+    /// <summary>This folder's chats, latest first - not the sessions of work, workflows or agents (like /sessions).</summary>
+    public IReadOnlyList<SessionSummary> RecentChats() =>
+        ListSessions().Where(s => !s.IsTask).OrderByDescending(s => s.UpdatedAt).ToList();
 
     /// <summary>Set by <see cref="ResolveAsync"/> when the project's default agent is no longer in agents.json (Maxwell was used).</summary>
     public string? MissingDefaultAgent { get; private set; }
