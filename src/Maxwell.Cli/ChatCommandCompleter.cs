@@ -44,7 +44,9 @@ internal static class ChatCommandCompleter
             var argumentIndex = words.Skip(1).Count(w => w.Length > 0) - (typed.Length > 0 ? 1 : 0);
             options = (words[0].ToLowerInvariant(), argumentIndex) switch
             {
-                ("/agent" or "/new" or "/fork", 0) => agents(),
+                ("/agent", 0) => ["default", .. agents()],
+                ("/agent", 1) when string.Equals(words[1], "default", StringComparison.OrdinalIgnoreCase) => agents(),
+                ("/new" or "/fork", 0) => agents(),
                 ("/switch", 0) => sessionIds(),
                 ("/switch", 1) => agents(),
                 ("/sessions", 0) => ["all"],

@@ -175,6 +175,83 @@ public sealed class MaxwellSessionService
     /// <summary>The agents in agents.json.</summary>
     public IReadOnlyList<AgentConfig> LoadAgents() => _config.LoadAgents();
 
+    // ---- The project's default agent ----
+
+    /// <summary>The built-in agents for making things (agents, skills, libraries, workflows), not for working in a project.</summary>
+    public static bool IsSpecialized(string agentName) =>
+        new[]
+        {
+            MaxwellBootstrapper.SkillSmithAgentName, MaxwellBootstrapper.AgentSmithAgentName,
+            MaxwellBootstrapper.LibrarySmithAgentName, MaxwellBootstrapper.WorkflowSmithAgentName,
+        }.Contains(agentName, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The agents to offer as this project's default: Maxwell first, then yours in agents.json's order, without the specialized ones.</summary>
+    public IReadOnlyList<AgentConfig> DefaultAgentChoices() =>
+        LoadAgents()
+            .Where(a => !IsSpecialized(a.Name))
+            .OrderBy(a => string.Equals(a.Name, MaxwellBootstrapper.DefaultAgentName, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ToList();
+
+    /// <summary>This project's default agent, as saved (it may no longer be in agents.json); null when none was chosen.</summary>
+    public string? GetProjectDefaultAgent() => LoadProjectSettings(GetProjectId()).DefaultAgent;
+
+    /// <summary>Makes <paramref name="agentName"/> (an agent in agents.json) this project's default.</summary>
+    public string SetProjectDefaultAgent(string agentName)
+    {
+        var agent = _config.GetAgentOrThrow(agentName);
+        var projectId = GetProjectId();
+        var settings = LoadProjectSettings(projectId);
+        settings.DefaultAgent = agent.Name;
+        var file = _paths.GetProjectSettingsFile(projectId);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(settings, SettingsJson));
+        return agent.Name;
+    }
+
+    /// <summary>Set by <see cref="ResolveAsync"/> when the project's default agent is no longer in agents.json (Maxwell was used).</summary>
+    public string? MissingDefaultAgent { get; private set; }
+
+    private static readonly System.Text.Json.JsonSerializerOptions SettingsJson = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    private ProjectSettings LoadProjectSettings(string projectId)
+    {
+        var file = _paths.GetProjectSettingsFile(projectId);
+        try
+        {
+            return File.Exists(file)
+                ? System.Text.Json.JsonSerializer.Deserialize<ProjectSettings>(File.ReadAllText(file), SettingsJson) ?? new()
+                : new();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return new(); // a broken file: as if nothing was chosen
+        }
+    }
+
+    /// <summary>The project's default agent when it still exists; notes it in <see cref="MissingDefaultAgent"/> otherwise.</summary>
+    private string? UsableProjectDefault(string projectId)
+    {
+        MissingDefaultAgent = null;
+        if (LoadProjectSettings(projectId).DefaultAgent is not { } name)
+        {
+            return null;
+        }
+
+        if (LoadAgents().Any(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return name;
+        }
+
+        MissingDefaultAgent = name;
+        return null;
+    }
+
     /// <summary>
     /// The SKILL.md of one of an agent's skills (skills/{agent}/{skill}/ in the project, then in
     /// ~/.maxwell), or null when the agent has no such skill.
@@ -255,8 +332,10 @@ public sealed class MaxwellSessionService
             && request.AgentName is not null
             && !string.Equals(request.AgentName, existingRecord.Agent, StringComparison.OrdinalIgnoreCase);
 
+        // --agent, then the resumed session's agent, then this project's default, then Maxwell.
         var agentName = request.AgentName
                          ?? existingRecord?.Agent
+                         ?? UsableProjectDefault(project.Id)
                          ?? MaxwellBootstrapper.DefaultAgentName;
 
         var agentConfig = _config.GetAgentOrThrow(agentName);
