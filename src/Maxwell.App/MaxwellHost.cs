@@ -99,11 +99,38 @@ public static class MaxwellHost
                         return 2;
                     }
 
+                    // The first chat in a folder with no default agent: which one, from now on (asked only
+                    // where someone can answer, and only with more than one to choose from).
+                    if (options.AgentName is null && options.SessionId is null && !start.SingleTurn
+                        && !Console.IsInputRedirected && !Console.IsOutputRedirected && !NestedRun.Current.IsNested
+                        && service.GetProjectDefaultAgent() is null && service.DefaultAgentChoices() is { Count: > 1 } choices)
+                    {
+                        if (AgentPicker.Choose(choices, "This folder has no default agent yet. Which one should Maxwell use here?") is { } chosen)
+                        {
+                            service.SetProjectDefaultAgent(chosen);
+                            WriteLine($"  ✓ {chosen} is this folder's default agent (/agent default changes it)", ConsoleColor.Cyan);
+                        }
+                        else
+                        {
+                            WriteLine("  using Maxwell this time - asked again next time", ConsoleColor.DarkGray);
+                        }
+
+                        Console.WriteLine();
+                    }
+
                     var session = await service.ResolveAsync(new SessionResolutionRequest
                     {
                         SessionId = options.SessionId,
                         AgentName = options.AgentName,
                     });
+
+                    if (service.MissingDefaultAgent is { } missing)
+                    {
+                        // On stderr: with -t, stdout is the answer alone.
+                        Console.ForegroundColor = ConsoleColor.Yellow;
+                        Console.Error.WriteLine($"  this folder's default agent, {missing}, isn't in agents.json any more: using {session.Record.Agent} (/agent default chooses another)");
+                        Console.ResetColor();
+                    }
 
                     return await chat(service, session, paths, start, cancellationToken);
             }
@@ -115,5 +142,12 @@ public static class MaxwellHost
             Console.ResetColor();
             return 1;
         }
+    }
+
+    private static void WriteLine(string text, ConsoleColor color)
+    {
+        Console.ForegroundColor = color;
+        Console.WriteLine(text);
+        Console.ResetColor();
     }
 }

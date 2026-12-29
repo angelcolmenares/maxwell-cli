@@ -94,6 +94,9 @@ public sealed class MaxwellPaths
     /// <summary>The project's shared task board - see <see cref="Models.WorkItem"/>.</summary>
     public string GetTasksFile(string projectId) => Path.Combine(GetProjectDir(projectId), "tasks.json");
 
+    /// <summary>Your settings for this project (its default agent): in your home, never in the project folder.</summary>
+    public string GetProjectSettingsFile(string projectId) => Path.Combine(GetProjectDir(projectId), "settings.json");
+
     /// <summary>
     /// Derives a stable, filesystem-safe project id from the working directory's
     /// full path (the spec calls this "TheFullNameOfTheFolder"). Using the full

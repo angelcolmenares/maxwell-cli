@@ -65,7 +65,7 @@ dotnet tool install --global --add-source src/Maxwell.Cli/nupkg maxwell-cli
 maxwell-cli
 maxwell-cli --session 121313
 maxwell-cli --session 121313 --agent MyAgent   # MyAgent continues that conversation (see Sessions)
-maxwell-cli --agent MyAgent
+maxwell-cli --agent MyAgent                     # otherwise: this folder's default agent (asked the first time)
 maxwell-cli --allow-all     # don't ask before bash/write/edit (see Permissions)
 maxwell-cli -p "explain this repo"             # start the chat with a prompt
 maxwell-cli -t -p "summarize @CHANGES.md" > summary.md   # one answer, then exit (see Scripts)
@@ -734,7 +734,8 @@ between them - and hand one to another agent - without leaving:
 | `/new [agent]` | Start a new, empty session, with this agent or another. |
 | `/switch <n\|id> [agent]` | Open another session: by its number in the last `/sessions`, its id, or the end of its id (`3722eb`). With an agent, that agent continues it. The last exchange is shown to pick the thread up. |
 | `/fork [agent]` | Copy this conversation into a new session and continue there - with this agent, or another to try a different approach. The original is unchanged. |
-| `/agent [name]` | Show this session's agent (model, connection) and the others; with a name, that agent continues this session. |
+| `/agent [name]` | Show this session's agent (model, connection), the others and this folder's default; with a name, that agent continues this session. |
+| `/agent default [name]` | Set the agent new chats use in this folder (see [the folder's default agent](#each-folders-default-agent)); without a name, choose from the list. This session keeps its agent. |
 | `/paste` | The clipboard's image or copied files as `@references` in the next prompt - what Alt+V does at the cursor. See [pasting](#attaching-files-with-). |
 | `/convert <path>...` | Convert documents to Markdown files right here, no model involved - see [converting documents](#converting-documents-to-markdown-convert-convert-and-convert-docssh). |
 | `/resize <size> <path>...` | Resize images into another folder right here, no model involved - see [resizing images](#resizing-images-image-resize-resize-and-resize-imagessh). |
@@ -746,6 +747,35 @@ you> /agent Writer
 you> turn the analysis above into a one-page summary
 Writer> ...
 ```
+
+### Each folder's default agent
+
+The first time you open the chat in a folder without `--agent`, and you have more than one agent,
+Maxwell asks which one to use there from now on:
+
+```
+  This folder has no default agent yet. Which one should Maxwell use here?
+    1. Maxwell          qwen4-35b-a3b-ultra · strata
+    2. ImageAssistant   swift-1.5 · strata
+    3. Coder            qwen3-coder · lemonade
+  [1-3, Enter = 1, Esc = not now] › 3
+  ✓ Coder is this folder's default agent (/agent default changes it)
+```
+
+- **Which agent a session gets:** `--agent`, else the agent of the session you resume
+  (`--session`), else the folder's default, else `Maxwell`.
+- **The list:** Maxwell comes first, so Enter keeps it, then your agents in `agents.json`'s order.
+  The agents for making things (`AgentSmith`, `SkillSmith`, `LibrarySmith`, `WorkflowSmith`)
+  aren't listed; they still work with `--agent` or `/agent`.
+- **When it's asked:** only in the interactive chat. `-t`, `work`, workflows and a Maxwell started
+  by an agent never ask: they use the folder's default when there is one, and `Maxwell` otherwise.
+  Esc uses `Maxwell` this time and asks again next time.
+- **Changing it:** `/agent default Coder` in the chat, or `/agent default` to choose from the list
+  again. It affects new chats; `/agent Coder` is what switches the session you're in.
+- **Where it's kept:** `~/.maxwell/projects/{ProjectId}/settings.json`, in your home and not in
+  the project folder. It names one of *your* agents, which a colleague who clones the repository
+  doesn't have. If it names an agent no longer in `agents.json`, `Maxwell` is used and a line on
+  stderr says so.
 
 **Handing a session to another agent** (`/agent`, `/switch <id> <agent>`, and
 `maxwell-cli --session <id> --agent <name>`) keeps the session's id: the conversation continues,

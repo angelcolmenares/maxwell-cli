@@ -185,7 +185,7 @@ internal static class SessionCommands
             ("/new [agent]", "start a new, empty session - with this agent or another"),
             ("/switch <n|id> [agent]", "open another session; with an agent, that agent continues it"),
             ("/fork [agent]", "copy this conversation into a new session and continue there"),
-            ("/agent [name]", "show this session's agent, or let another agent continue the session"),
+            ("/agent [name] | default [name]", "show this session's agent, or let another continue it; default: the agent new chats use in this folder"),
             ("/context", "how full the model's context is"),
             ("/compact", "summarize older turns to free context"),
             ("/permissions [on|off]", "the rules for bash/write/edit, or stop/resume asking"),
@@ -315,7 +315,14 @@ internal static class SessionCommands
         {
             StreamRenderer.WriteLine($"  agent: {current.Agent} ({current.Model} on {current.Connection})", null);
             StreamRenderer.WriteLine($"  others: {string.Join(", ", chat.Service.LoadAgents().Select(a => a.Name).Where(n => n != current.Agent))}", ConsoleColor.DarkGray);
-            StreamRenderer.WriteLine("  /agent <name> lets one of them continue this session", ConsoleColor.DarkGray);
+            StreamRenderer.WriteLine($"  this folder's default: {chat.Service.GetProjectDefaultAgent() ?? "none chosen (Maxwell)"}", ConsoleColor.DarkGray);
+            StreamRenderer.WriteLine("  /agent <name> lets one of them continue this session; /agent default [name] sets the folder's default", ConsoleColor.DarkGray);
+            return;
+        }
+
+        if (string.Equals(arguments[0], "default", StringComparison.OrdinalIgnoreCase))
+        {
+            DefaultAgent(chat, arguments.Length > 1 ? arguments[1] : null);
             return;
         }
 
@@ -333,6 +340,32 @@ internal static class SessionCommands
         chat.Use(next);
         StreamRenderer.WriteLine($"  {next.Record.Agent} continues this session ({next.Record.SessionId})", ConsoleColor.Cyan);
         ReportTransfer(next);
+    }
+
+    /// <summary>
+    /// <c>/agent default [name]</c>: the agent new chats (and <c>work</c>, <c>-t</c>) use in this folder. It
+    /// changes what comes next, not this session: <c>/agent name</c> does that.
+    /// </summary>
+    private static void DefaultAgent(ChatState chat, string? name)
+    {
+        var current = chat.Service.GetProjectDefaultAgent();
+        string? chosen;
+        if (name is null)
+        {
+            chosen = AgentPicker.Choose(chat.Service.DefaultAgentChoices(), "Which agent should new chats use in this folder?", current);
+            if (chosen is null)
+            {
+                StreamRenderer.WriteLine("  nothing changed", ConsoleColor.DarkGray);
+                return;
+            }
+        }
+        else
+        {
+            chosen = AgentName(chat, name);
+        }
+
+        chosen = chat.Service.SetProjectDefaultAgent(chosen);
+        StreamRenderer.WriteLine($"  ✓ {chosen} is this folder's default agent - for new chats; this session stays with {chat.Session.Record.Agent} (/agent {chosen} switches it)", ConsoleColor.Cyan);
     }
 
     private static void ReportTransfer(ActiveSession session)
