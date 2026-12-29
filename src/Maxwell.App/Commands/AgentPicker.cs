@@ -30,44 +30,6 @@ public static class AgentPicker
             write($"    {i + 1}. {agent.Name.PadRight(width)}   {agent.Model} · {agent.Connection}{marker}\n");
         }
 
-        var typed = string.Empty;
-        write($"  [1-{agents.Count}, Enter = 1, Esc = not now] › ");
-        while (true)
-        {
-            var key = readKey();
-            switch (key.Key)
-            {
-                case ConsoleKey.Escape:
-                    write("\n");
-                    return null;
-
-                case ConsoleKey.Enter:
-                    var choice = typed.Length == 0 ? 1 : int.Parse(typed, System.Globalization.CultureInfo.InvariantCulture);
-                    if (choice >= 1 && choice <= agents.Count)
-                    {
-                        write("\n");
-                        return agents[choice - 1].Name;
-                    }
-
-                    // Out of range: start over.
-                    write(new string('\b', typed.Length) + new string(' ', typed.Length) + new string('\b', typed.Length));
-                    typed = string.Empty;
-                    break;
-
-                case ConsoleKey.Backspace when typed.Length > 0:
-                    typed = typed[..^1];
-                    write("\b \b");
-                    break;
-
-                default:
-                    if (char.IsAsciiDigit(key.KeyChar) && typed.Length < 3)
-                    {
-                        typed += key.KeyChar;
-                        write(key.KeyChar.ToString());
-                    }
-
-                    break;
-            }
-        }
+        return NumberedChoice.Read(agents.Count, "not now", readKey, write) is { } index ? agents[index].Name : null;
     }
 }

@@ -5,6 +5,19 @@ using System.CommandLine;
 namespace Maxwell.App;
 
 /// <summary>Which command was run.</summary>
+/// <summary>Which session a chat opens when --session isn't given.</summary>
+public enum SessionStart
+{
+    /// <summary>A new one (--new).</summary>
+    New,
+
+    /// <summary>The folder's latest chat (--continue).</summary>
+    Last,
+
+    /// <summary>Choose from the recent chats (--resume).</summary>
+    Ask,
+}
+
 public enum MaxwellCommand
 {
     /// <summary>No subcommand: the front end's chat (console in maxwell-cli, full screen in maxwell-tui).</summary>
@@ -41,6 +54,9 @@ public sealed record MaxwellOptions
 
     /// <summary>Chat: continue (or branch from) this session.</summary>
     public string? SessionId { get; init; }
+
+    /// <summary>Chat: which session to open when <see cref="SessionId"/> isn't given (--continue, --resume, --new); null: the folder's setting.</summary>
+    public SessionStart? Start { get; init; }
 
     /// <summary>Chat: the agent for a new session, or - with --session - the agent that continues it. Work: only run this agent's tasks.</summary>
     public string? AgentName { get; init; }
@@ -132,15 +148,41 @@ public static class MaxwellCommandLine
             Description = "Answer one prompt and exit: from --prompt/--file, plus whatever is piped in. The answer goes to " +
                           "stdout (only the answer, when it's redirected); tool lines and token counts to stderr.",
         };
-        var chatAgent = AgentOption("Start a new session with agent <name> (default: Maxwell); with --session, <name> continues that session.");
+        var continueLast = new Option<bool>("--continue", "-c")
+        {
+            Description = "Continue this folder's latest chat (not work's or workflows' sessions). With --agent, <name> continues it.",
+        };
+        var resume = new Option<bool>("--resume", "-r")
+        {
+            Description = "Choose one of this folder's recent chats to continue (Enter: the latest; Esc: a new session).",
+        };
+        var startNew = new Option<bool>("--new")
+        {
+            Description = "Start a new session, whatever this folder opens by default (/sessions start).",
+        };
+        var chatAgent = AgentOption("Start a new session with agent <name> (default: this folder's default agent, else Maxwell); with --session, -c or -r, <name> continues that session.");
         var chatAllowAll = AllowAllOption("Let bash/write/edit run without asking. Deny rules still apply.");
 
-        var root = new RootCommand(description) { session, chatAgent, chatAllowAll, prompt, promptFile, singleTurn };
+        var root = new RootCommand(description) { session, continueLast, resume, startNew, chatAgent, chatAllowAll, prompt, promptFile, singleTurn };
+        root.Validators.Add(result =>
+        {
+            var given = new Option[] { session, continueLast, resume, startNew }.Where(o => result.GetResult(o) is { Implicit: false } r && (o is not Option<bool> || r.GetValueOrDefault<bool>())).ToList();
+            if (given.Count > 1)
+            {
+                result.AddError($"Give only one of {string.Join(", ", given.Select(o => o.Name))}.");
+            }
+
+            if (result.GetValue(resume) && result.GetValue(singleTurn))
+            {
+                result.AddError("--resume asks which session: use --continue or --session with --single-turn.");
+            }
+        });
         root.SetAction((result, cancellationToken) => run(
             new MaxwellOptions
             {
                 Command = MaxwellCommand.Chat,
                 SessionId = result.GetValue(session),
+                Start = result.GetValue(continueLast) ? SessionStart.Last : result.GetValue(resume) ? SessionStart.Ask : result.GetValue(startNew) ? SessionStart.New : null,
                 AgentName = result.GetValue(chatAgent),
                 AllowAll = result.GetValue(chatAllowAll),
                 Prompt = result.GetValue(prompt),
